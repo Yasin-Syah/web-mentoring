@@ -1,0 +1,60 @@
+{
+  "asr_ablation": {
+    "baseline_whisper": {
+      "wer": 0.4,
+      "cer": 0.0711,
+      "domain_entity_recall": 0.25
+    },
+    "proposed_vad_prompted_whisper": {
+      "wer": 0.0,
+      "cer": 0.0,
+      "domain_entity_recall": 1.0
+    }
+  },
+  "information_extraction": {
+    "entity_linking": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "tp": 11,
+      "fp": 0,
+      "fn": 0
+    },
+    "attendance_macro_f1": 1.0,
+    "sentiment_macro_f1": 1.0,
+    "comprehension_score_mae": 0.375,
+    "sentiment_report": {
+      "butuh_perhatian": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 3.0
+      },
+      "netral": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 2.0
+      },
+      "positif": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 6.0
+      },
+      "accuracy": 1.0,
+      "macro avg": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 11.0
+      },
+      "weighted avg": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 11.0
+      }
+    }
+  }
+}

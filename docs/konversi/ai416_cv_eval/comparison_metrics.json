@@ -1,0 +1,58 @@
+{
+  "test_samples": 900,
+  "classes": [
+    "ambiguous",
+    "done",
+    "missed"
+  ],
+  "mobilenetv3": {
+    "accuracy": 0.9967,
+    "macro_f1": 0.9967,
+    "avg_ms_per_image": 11.2345,
+    "per_class": {
+      "ambiguous": {
+        "precision": 1.0,
+        "recall": 0.99,
+        "f1": 0.995,
+        "support": 300
+      },
+      "done": {
+        "precision": 0.9934,
+        "recall": 1.0,
+        "f1": 0.9967,
+        "support": 300
+      },
+      "missed": {
+        "precision": 0.9967,
+        "recall": 1.0,
+        "f1": 0.9983,
+        "support": 300
+      }
+    }
+  },
+  "otsu_baseline": {
+    "accuracy": 0.4678,
+    "macro_f1": 0.4332,
+    "avg_ms_per_image": 0.9398,
+    "per_class": {
+      "ambiguous": {
+        "precision": 0.3449,
+        "recall": 0.5633,
+        "f1": 0.4278,
+        "support": 300
+      },
+      "done": {
+        "precision": 0.6906,
+        "recall": 0.7367,
+        "f1": 0.7129,
+        "support": 300
+      },
+      "missed": {
+        "precision": 0.3444,
+        "recall": 0.1033,
+        "f1": 0.159,
+        "support": 300
+      }
+    }
+  }
+}

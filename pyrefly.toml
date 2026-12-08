@@ -1,0 +1,2 @@
+python-interpreter-path = "services/ai-engine/.venv/Scripts/python.exe"
+search-path = ["services/ai-engine"]

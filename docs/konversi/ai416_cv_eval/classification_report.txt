@@ -1,0 +1,21 @@
+=== MobileNetV3-Small Classification Report ===
+              precision    recall  f1-score   support
+
+   ambiguous     1.0000    0.9900    0.9950       300
+        done     0.9934    1.0000    0.9967       300
+      missed     0.9967    1.0000    0.9983       300
+
+    accuracy                         0.9967       900
+   macro avg     0.9967    0.9967    0.9967       900
+weighted avg     0.9967    0.9967    0.9967       900
+
+=== Otsu + Pixel Density Baseline Report ===
+              precision    recall  f1-score   support
+
+   ambiguous     0.3449    0.5633    0.4278       300
+        done     0.6906    0.7367    0.7129       300
+      missed     0.3444    0.1033    0.1590       300
+
+    accuracy                         0.4678       900
+   macro avg     0.4600    0.4678    0.4332       900
+weighted avg     0.4600    0.4678    0.4332       900

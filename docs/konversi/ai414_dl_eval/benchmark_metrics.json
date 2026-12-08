@@ -1,0 +1,25 @@
+{
+  "test_windows": 675,
+  "models": {
+    "naive_last_value": {
+      "mae_pct": 6.357,
+      "rmse_pct": 8.5898,
+      "risk_macro_f1": 0.6062
+    },
+    "moving_average_3w": {
+      "mae_pct": 7.7432,
+      "rmse_pct": 10.4944,
+      "risk_macro_f1": 0.5098
+    },
+    "ridge_logreg": {
+      "mae_pct": 4.9181,
+      "rmse_pct": 6.4057,
+      "risk_macro_f1": 0.6927
+    },
+    "multitask_gru_attention": {
+      "mae_pct": 6.4669,
+      "rmse_pct": 8.3973,
+      "risk_macro_f1": 0.6772
+    }
+  }
+}

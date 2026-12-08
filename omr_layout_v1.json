@@ -1,0 +1,117 @@
+{
+    "layout_version": "v1",
+    "page": {
+        "size": "A4",
+        "width_mm": 210.0,
+        "height_mm": 297.0,
+        "warped_width_px": 1240,
+        "warped_height_px": 1754
+    },
+    "aruco": {
+        "dictionary": "DICT_4X4_50",
+        "marker_size_mm": 14.0,
+        "margin_mm": 12.0,
+        "corners": {
+            "top_left": {
+                "id": 0,
+                "x_mm": 12.0,
+                "y_mm": 12.0
+            },
+            "top_right": {
+                "id": 1,
+                "x_mm": 184.0,
+                "y_mm": 12.0
+            },
+            "bottom_right": {
+                "id": 2,
+                "x_mm": 184.0,
+                "y_mm": 271.0
+            },
+            "bottom_left": {
+                "id": 3,
+                "x_mm": 12.0,
+                "y_mm": 271.0
+            }
+        }
+    },
+    "qr_code": {
+        "x_ratio": 0.78,
+        "y_ratio": 0.03,
+        "size_ratio_w": 0.16,
+        "payload_fields": [
+            "student_id",
+            "week_id",
+            "layout_version"
+        ]
+    },
+    "grid": {
+        "origin_x_ratio": 0.34,
+        "origin_y_ratio": 0.24,
+        "width_ratio": 0.60,
+        "height_ratio": 0.64,
+        "rows": 10,
+        "cols": 7,
+        "cell_padding_ratio": 0.14,
+        "days": [
+            "Sen",
+            "Sel",
+            "Rab",
+            "Kam",
+            "Jum",
+            "Sab",
+            "Aha"
+        ],
+        "items": [
+            {
+                "code": "SUBUH",
+                "label": "Shalat Subuh",
+                "category": "wajib"
+            },
+            {
+                "code": "DZUHUR",
+                "label": "Shalat Dzuhur",
+                "category": "wajib"
+            },
+            {
+                "code": "ASHAR",
+                "label": "Shalat Ashar",
+                "category": "wajib"
+            },
+            {
+                "code": "MAGHRIB",
+                "label": "Shalat Maghrib",
+                "category": "wajib"
+            },
+            {
+                "code": "ISYA",
+                "label": "Shalat Isya",
+                "category": "wajib"
+            },
+            {
+                "code": "DHUHA",
+                "label": "Shalat Dhuha",
+                "category": "sunnah"
+            },
+            {
+                "code": "TILAWAH",
+                "label": "Tilawah Al-Quran",
+                "category": "quran"
+            },
+            {
+                "code": "MURAJAAH",
+                "label": "Murajaah Hafalan",
+                "category": "quran"
+            },
+            {
+                "code": "BIRRUL",
+                "label": "Membantu Orang Tua",
+                "category": "akhlak"
+            },
+            {
+                "code": "ADAB",
+                "label": "Menjaga Kebersihan & Adab",
+                "category": "akhlak"
+            }
+        ]
+    }
+}

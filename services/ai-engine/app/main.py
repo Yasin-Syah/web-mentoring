@@ -5,8 +5,9 @@ os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 
@@ -67,10 +68,19 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=origins,
+        allow_origin_regex=r"^https://web-mentoring[a-z0-9-]*\.vercel\.app$",
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.exception_handler(Exception)
+    async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+        print(f"[error] unhandled exception on {request.method} {request.url.path}: {exc}")
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "Terjadi kendala sementara pada server sekolah. Silakan coba lagi."},
+        )
 
     settings.storage_path  # ensure storage directories exist
     app.mount("/storage", StaticFiles(directory=str(settings.storage_path)), name="storage")

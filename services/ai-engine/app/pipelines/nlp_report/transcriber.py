@@ -1,6 +1,15 @@
+import os
+
+# Wajib diset sebelum import faster_whisper / huggingface_hub agar unduhan tidak macet di hf_xet
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+
+import base64
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Sequence
+import wave
+
+import numpy as np
 
 from app.core.config import get_settings
 from app.pipelines.nlp_report.schemas import RosterStudentContext
@@ -48,7 +57,155 @@ def build_dynamic_initial_prompt(
 def _load_whisper_model(model_size: str, compute_type: str):
     from faster_whisper import WhisperModel
 
-    return WhisperModel(model_size, device="cpu", compute_type=compute_type)
+    try:
+        return WhisperModel(model_size, device="cpu", compute_type=compute_type, local_files_only=True)
+    except Exception:
+        return WhisperModel(model_size, device="cpu", compute_type=compute_type)
+
+
+def _load_pcm16_mono_float32(wav_path: str | Path) -> np.ndarray:
+    """Read 16kHz mono PCM16 WAV as float32 [-1, 1] numpy array (bypasses PyAV metadata_errors mismatch)."""
+    with wave.open(str(wav_path), "rb") as wf:
+        raw = wf.readframes(wf.getnframes())
+    if not raw:
+        return np.zeros(0, dtype=np.float32)
+    return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+
+
+_AUDIO_MIME_BY_SUFFIX: dict[str, str] = {
+    ".wav": "audio/wav",
+    ".webm": "audio/webm",
+    ".ogg": "audio/ogg",
+    ".mp3": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".mp4": "audio/mp4",
+}
+
+
+def _transcribe_with_gemini(
+    audio_path: str | Path,
+    initial_prompt: str,
+    api_key: str,
+    model_name: str,
+) -> dict[str, Any]:
+    """Transcribe mentoring voice note via Gemini multimodal generateContent (no local Whisper/ffmpeg needed)."""
+    import httpx
+
+    src = Path(audio_path)
+    raw_bytes = src.read_bytes()
+    mime_type = _AUDIO_MIME_BY_SUFFIX.get(src.suffix.lower(), "audio/webm")
+
+    duration_sec = 0.0
+    if src.suffix.lower() == ".wav":
+        try:
+            with wave.open(str(src), "rb") as wf:
+                frames = wf.getnframes()
+                rate = wf.getframerate() or 16000
+                duration_sec = round(frames / float(rate), 2)
+        except Exception:
+            pass
+
+    prompt_text = (
+        "Transkripsikan rekaman suara laporan mentor Bahasa Indonesia ini secara verbatim dan rapi "
+        "tanpa menambahkan komentar atau format markdown. "
+        f"Konteks nama siswa & istilah Islami: {initial_prompt}"
+    )
+    body = {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {"text": prompt_text},
+                    {
+                        "inline_data": {
+                            "mime_type": mime_type,
+                            "data": base64.b64encode(raw_bytes).decode("ascii"),
+                        }
+                    },
+                ],
+            }
+        ],
+        "generationConfig": {"temperature": 0.0},
+    }
+
+    candidates = [model_name]
+    if model_name != "gemini-2.0-flash":
+        candidates.append("gemini-2.0-flash")
+
+    last_exc: Exception | None = None
+    data: dict[str, Any] = {}
+    used_model = model_name
+    for candidate in candidates:
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{candidate}:generateContent?key={api_key}"
+        )
+        resp = httpx.post(url, json=body, timeout=60.0)
+        if resp.status_code == 404 and candidate != candidates[-1]:
+            last_exc = httpx.HTTPStatusError("404 Not Found", request=resp.request, response=resp)
+            continue
+        resp.raise_for_status()
+        data = resp.json()
+        used_model = candidate
+        break
+    else:
+        if last_exc is not None:
+            raise last_exc
+
+    parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+    transcript = " ".join(str(p.get("text", "")).strip() for p in parts if p.get("text")).strip()
+    return {
+        "transcript": transcript,
+        "language": "id",
+        "duration_sec": duration_sec,
+        "model_size": f"gemini:{used_model}",
+        "compute_type": "cloud_api",
+    }
+
+
+def _transcribe_with_groq(
+    wav_path: str | Path,
+    initial_prompt: str,
+    api_key: str,
+    model_name: str,
+) -> dict[str, Any]:
+    """Transcribe audio via Groq Cloud Whisper API (free tier, low-RAM cloud deployment)."""
+    import httpx
+
+    wav_file = Path(wav_path)
+    duration_sec = 0.0
+    try:
+        with wave.open(str(wav_file), "rb") as wf:
+            frames = wf.getnframes()
+            rate = wf.getframerate() or 16000
+            duration_sec = round(frames / float(rate), 2)
+    except Exception:
+        pass
+
+    with wav_file.open("rb") as fh:
+        resp = httpx.post(
+            "https://api.groq.com/openai/v1/audio/transcriptions",
+            headers={"Authorization": f"Bearer {api_key}"},
+            data={
+                "model": model_name,
+                "language": "id",
+                "prompt": initial_prompt[:800],
+                "response_format": "json",
+                "temperature": "0",
+            },
+            files={"file": (wav_file.name, fh, "audio/wav")},
+            timeout=60.0,
+        )
+    resp.raise_for_status()
+    payload = resp.json()
+    transcript = str(payload.get("text", "")).strip()
+    return {
+        "transcript": transcript,
+        "language": "id",
+        "duration_sec": duration_sec,
+        "model_size": f"groq:{model_name}",
+        "compute_type": "cloud_api",
+    }
 
 
 def transcribe_audio(
@@ -57,14 +214,31 @@ def transcribe_audio(
     model_size: str | None = None,
     compute_type: str | None = None,
 ) -> dict[str, Any]:
-    """Transcribe 16kHz mono WAV using faster-whisper (small, int8, id, condition_on_previous_text=False)."""
+    """Transcribe audio via Gemini (when GEMINI_API_KEY set), Groq Whisper, or local faster-whisper."""
     settings = get_settings()
+    if settings.GEMINI_API_KEY.strip():
+        return _transcribe_with_gemini(
+            audio_path=wav_path,
+            initial_prompt=initial_prompt,
+            api_key=settings.GEMINI_API_KEY.strip(),
+            model_name=settings.GEMINI_ASR_MODEL,
+        )
+
+    if settings.GROQ_API_KEY.strip():
+        return _transcribe_with_groq(
+            wav_path=wav_path,
+            initial_prompt=initial_prompt,
+            api_key=settings.GROQ_API_KEY.strip(),
+            model_name=settings.GROQ_WHISPER_MODEL,
+        )
+
     size = model_size or settings.WHISPER_MODEL_SIZE
     ctype = compute_type or settings.WHISPER_COMPUTE_TYPE
 
     model = _load_whisper_model(size, ctype)
+    audio_f32 = _load_pcm16_mono_float32(wav_path)
     segments, info = model.transcribe(
-        str(wav_path),
+        audio_f32,
         language="id",
         initial_prompt=initial_prompt,
         condition_on_previous_text=False,

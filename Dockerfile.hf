@@ -1,0 +1,36 @@
+# Dockerfile untuk Hugging Face Spaces (Docker SDK, port 7860, non-root UID 1000)
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    HF_HUB_DISABLE_XET=1 \
+    HF_HOME=/tmp/huggingface \
+    OMR_LAYOUT_PATH=/app/shared/omr_layout_v1.json \
+    STORAGE_DIR=/app/storage \
+    PORT=7860
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libgl1 \
+    libglib2.0-0 \
+    ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN useradd -m -u 1000 user
+
+COPY services/ai-engine/requirements.txt ./requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY services/ai-engine/app ./app
+COPY services/ai-engine/models ./models
+COPY shared/omr_layout_v1.json ./shared/omr_layout_v1.json
+
+RUN mkdir -p /app/storage/omr /app/storage/warped /app/storage/nlp /app/storage/materials /tmp/huggingface \
+    && chown -R user:user /app /tmp/huggingface
+
+USER user
+
+EXPOSE 7860
+
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-7860}"]

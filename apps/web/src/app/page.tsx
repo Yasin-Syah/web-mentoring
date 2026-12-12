@@ -28,10 +28,10 @@ export default function HomePage() {
   }, [user, isLoading, router]);
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-50">
-      <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-6 py-4 shadow-sm">
+    <main className="flex min-h-screen items-center justify-center bg-[#FAF8F5] px-4">
+      <div className="flex items-center gap-3 rounded-2xl border border-stone-200 bg-white px-6 py-4 shadow-sm">
         <Loader2 className="h-5 w-5 animate-spin text-emerald-700" />
-        <span className="text-sm font-medium text-slate-700">Memuat sistem mentoring...</span>
+        <span className="text-sm font-medium text-stone-700">Menyiapkan ruang mentoring...</span>
       </div>
     </main>
   );

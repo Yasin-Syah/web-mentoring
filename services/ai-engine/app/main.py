@@ -1,12 +1,44 @@
+import os
+
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import select
 
 from app.api.v1 import admin, analytics, auth, jobs, mentor, templates
 from app.core.config import get_settings
+from app.core.database import SessionLocal
 from app.core.seed_data import init_dev_sqlite_db
+from app.models.orm import AiJob, MentoringSession, YaumiyahSubmission
+
+
+def _recover_stale_jobs() -> None:
+    """Mark any queued/processing jobs interrupted by a server restart as failed."""
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        stale_jobs = db.scalars(
+            select(AiJob).where(AiJob.status.in_(["queued", "processing"]))
+        ).all()
+        if not stale_jobs:
+            return
+        for job in stale_jobs:
+            job.status = "failed"
+            job.error_message = "Pemrosesan terputus karena server di-restart. Silakan kirim ulang."
+            job.finished_at = now
+            if job.job_type == "nlp_report":
+                sess = db.scalar(select(MentoringSession).where(MentoringSession.id == job.reference_id))
+                if sess and sess.report_status in {"queued", "processing"}:
+                    sess.report_status = "failed"
+            elif job.job_type == "cv_omr":
+                sub = db.scalar(select(YaumiyahSubmission).where(YaumiyahSubmission.id == job.reference_id))
+                if sub and sub.status in {"queued", "processing"}:
+                    sub.status = "failed"
+        db.commit()
 
 
 @asynccontextmanager
@@ -15,6 +47,7 @@ async def lifespan(_: FastAPI):
     settings.storage_path  # ensure storage directories exist
     if settings.DATABASE_URL.startswith("sqlite"):
         init_dev_sqlite_db()
+    _recover_stale_jobs()
     yield
 
 

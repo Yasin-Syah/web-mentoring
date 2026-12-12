@@ -1,7 +1,12 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+import re
+import uuid
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import require_roles
 from app.models.orm import (
@@ -74,6 +79,77 @@ def create_material(
         title=payload.title,
         key_objectives=payload.key_objectives,
         file_url=payload.file_url,
+        uploaded_by=current_user.id,
+    )
+    db.add(material)
+    db.commit()
+    db.refresh(material)
+
+    return MaterialOut(
+        id=material.id,
+        week_id=material.week_id,
+        week_number=week.week_number,
+        grade_level=material.grade_level,
+        title=material.title,
+        key_objectives=material.key_objectives,
+        file_url=material.file_url,
+        created_at=material.created_at,
+    )
+
+
+@router.post("/materials/upload", response_model=MaterialOut, status_code=status.HTTP_201_CREATED)
+async def upload_material_with_pdf(
+    week_id: uuid.UUID = Form(...),
+    grade_level: str = Form(..., min_length=2, max_length=20),
+    title: str = Form(..., min_length=3, max_length=200),
+    key_objectives: str = Form(..., min_length=5),
+    file: UploadFile | None = File(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("admin_sekolah")),
+) -> MaterialOut:
+    week = db.scalar(select(AcademicWeek).where(AcademicWeek.id == week_id))
+    if week is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pekan akademik tidak ditemukan")
+
+    saved_file_url: str | None = None
+    if file is not None and file.filename:
+        orig_name = file.filename.strip()
+        if not orig_name.lower().endswith(".pdf"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Lampiran materi harus berformat PDF (.pdf).",
+            )
+        raw_bytes = await file.read()
+        if not raw_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Berkas PDF kosong.",
+            )
+        if len(raw_bytes) > 15 * 1024 * 1024:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Ukuran berkas PDF maksimal 15 MB.",
+            )
+        if not raw_bytes.startswith(b"%PDF-"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Berkas yang diunggah bukan dokumen PDF yang valid.",
+            )
+
+        settings = get_settings()
+        materials_dir = settings.storage_path / "materials"
+        materials_dir.mkdir(parents=True, exist_ok=True)
+        grade_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", grade_level.strip()).lower() or "umum"
+        filename = f"materi_p{week.week_number}_{grade_slug}_{uuid4().hex[:8]}.pdf"
+        (materials_dir / filename).write_bytes(raw_bytes)
+        saved_file_url = f"/storage/materials/{filename}"
+
+    material = WeeklyMaterial(
+        week_id=week_id,
+        grade_level=grade_level.strip(),
+        title=title.strip(),
+        key_objectives=key_objectives.strip(),
+        file_url=saved_file_url,
         uploaded_by=current_user.id,
     )
     db.add(material)

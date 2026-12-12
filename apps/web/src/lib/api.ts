@@ -234,6 +234,27 @@ export async function createAdminMaterial(payload: {
   });
 }
 
+export async function uploadAdminMaterial(payload: {
+  week_id: string;
+  grade_level: string;
+  title: string;
+  key_objectives: string;
+  file?: File | null;
+}): Promise<WeeklyMaterial> {
+  const form = new FormData();
+  form.append("week_id", payload.week_id);
+  form.append("grade_level", payload.grade_level);
+  form.append("title", payload.title);
+  form.append("key_objectives", payload.key_objectives);
+  if (payload.file) {
+    form.append("file", payload.file);
+  }
+  return apiRequest<WeeklyMaterial>("/api/v1/admin/materials/upload", {
+    method: "POST",
+    body: form,
+  });
+}
+
 export async function fetchAdminAttendance(): Promise<AttendanceRecord[]> {
   return apiRequest<AttendanceRecord[]>("/api/v1/admin/attendance");
 }

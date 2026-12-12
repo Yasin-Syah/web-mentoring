@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, BrainCircuit, Loader2, Trees } from "lucide-react";
+import { ArrowLeft, HeartHandshake, Loader2, Sparkles } from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -16,20 +16,54 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { AdminHeader } from "@/components/AdminHeader";
 import { StudentAnalyticsDetail, fetchStudentAnalytics } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import {
+  getGuidanceSuggestion,
+  getRiskBadgeClass,
+  getRiskLabel,
+  getSentimentLabel,
+} from "@/lib/uiLabels";
 
-const RISK_BADGE: Record<string, string> = {
-  Stabil: "bg-emerald-100 text-emerald-800 border-emerald-300",
-  Waspada: "bg-amber-100 text-amber-800 border-amber-300",
-  "Risiko Penurunan": "bg-rose-100 text-rose-800 border-rose-300",
-};
+function StudentChartTooltip({
+  active,
+  payload,
+  label,
+}: {
+  active?: boolean;
+  payload?: Array<{ name?: string; value?: number; color?: string }>;
+  label?: string;
+}) {
+  if (!active || !payload || payload.length === 0) return null;
+  return (
+    <div className="rounded-xl border border-stone-200 bg-white p-3 text-xs shadow-lg">
+      <p className="mb-1.5 font-bold text-stone-900">{label}</p>
+      <div className="space-y-1">
+        {payload.map((entry, idx) => (
+          <div key={idx} className="flex items-center justify-between gap-4 text-[11px]">
+            <span className="flex items-center gap-1.5 text-stone-600">
+              <span
+                className="h-2 w-2 rounded-full"
+                style={{ backgroundColor: entry.color || "#047857" }}
+              />
+              {entry.name}
+            </span>
+            <span className="font-bold text-stone-900">
+              {typeof entry.value === "number" ? `${entry.value.toFixed(1)}%` : "-"}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 export default function StudentAnalyticsDetailPage() {
   const params = useParams<{ studentId: string }>();
   const studentId = params.studentId;
   const router = useRouter();
-  const { user, isLoading } = useAuth();
+  const { user, isLoading, logout } = useAuth();
 
   const [detail, setDetail] = useState<StudentAnalyticsDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -56,11 +90,10 @@ export default function StudentAnalyticsDetailPage() {
       forecast: null as number | null,
     }));
     if (points.length > 0 && detail.forecast.predicted_next_week_pct !== null) {
-      // Connect last actual point smoothly to dashed forecast point
       const last = points[points.length - 1];
       points[points.length - 1] = { ...last, forecast: last.actual };
       points.push({
-        label: `Pekan ${detail.forecast.next_week_number} (Prediksi)`,
+        label: `Pekan ${detail.forecast.next_week_number} (Perkiraan)`,
         actual: null as unknown as number,
         forecast: detail.forecast.predicted_next_week_pct,
       });
@@ -68,99 +101,121 @@ export default function StudentAnalyticsDetailPage() {
     return points;
   }, [detail]);
 
+  const influenceData = useMemo(() => {
+    if (!detail) return [];
+    return detail.forecast.attention_weights.map((item) => ({
+      week: item.week,
+      influencePct: Math.round(item.weight * 100),
+    }));
+  }, [detail]);
+
   if (isLoading || loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50">
-        <Loader2 className="h-6 w-6 animate-spin text-emerald-700" />
+      <div className="flex min-h-screen items-center justify-center bg-[#FAF8F5]">
+        <div className="flex items-center gap-3 rounded-2xl border border-stone-200 bg-white px-5 py-3.5 shadow-sm">
+          <Loader2 className="h-5 w-5 animate-spin text-emerald-700" />
+          <span className="text-sm font-medium text-stone-700">Memuat profil perkembangan siswa...</span>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 pb-12">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-700 text-white">
-              <Trees className="h-5 w-5" />
-            </div>
-            <div>
-              <h1 className="text-base font-bold text-slate-900">
-                {detail?.student.full_name ?? "Profil Analitik Siswa"}
-              </h1>
-              <p className="text-xs text-slate-500">
-                NIS: {detail?.student.nis} • {detail?.student.group_name} ({detail?.student.grade_level})
-              </p>
-            </div>
-          </div>
-
-          <Link
-            href="/admin/analytics"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            Kembali ke Dashboard BI
-          </Link>
-        </div>
-      </header>
+    <div className="min-h-screen bg-[#FAF8F5] pb-14">
+      <AdminHeader userName={user?.full_name} onLogout={logout} />
 
       <main className="mx-auto max-w-6xl space-y-6 px-4 pt-6 sm:px-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <Link
+              href="/admin/analytics"
+              className="mb-2 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800 hover:underline"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Kembali ke Laporan &amp; Perkembangan
+            </Link>
+            <h2 className="text-xl font-bold text-stone-900">
+              {detail?.student.full_name ?? "Profil Perkembangan Siswa"}
+            </h2>
+            <p className="text-xs text-stone-500">
+              NIS: {detail?.student.nis} • {detail?.student.group_name} ({detail?.student.grade_level})
+            </p>
+          </div>
+        </div>
+
         {errorMsg && (
-          <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700">
+          <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800">
             {errorMsg}
           </div>
         )}
 
         {detail && (
           <>
-            {/* Forecast Summary Banner */}
-            <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-              <div className="flex items-center gap-3">
-                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
-                  <BrainCircuit className="h-6 w-6" />
+            {/* Ringkasan Perkiraan Pekan Depan & Saran Pendampingan */}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+              <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-stone-200 bg-white p-5 shadow-sm lg:col-span-5">
+                <div className="flex items-center gap-3.5">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-800">
+                    <Sparkles className="h-6 w-6" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-medium text-stone-500">
+                      Perkiraan Pekan Depan — Pekan {detail.forecast.next_week_number}
+                    </p>
+                    <p className="text-2xl font-bold text-stone-900">
+                      {detail.forecast.predicted_next_week_pct !== null
+                        ? `${detail.forecast.predicted_next_week_pct}%`
+                        : "Belum tersedia"}
+                    </p>
+                  </div>
+                </div>
+
+                <span
+                  className={`rounded-full border px-3.5 py-1 text-xs font-bold ${getRiskBadgeClass(
+                    detail.forecast.risk_category,
+                  )}`}
+                >
+                  {getRiskLabel(detail.forecast.risk_category)}
+                </span>
+              </section>
+
+              <section className="flex items-start gap-3.5 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-5 shadow-sm lg:col-span-7">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-emerald-800 ring-1 ring-emerald-200">
+                  <HeartHandshake className="h-5 w-5" />
                 </div>
                 <div>
-                  <p className="text-xs font-medium text-slate-500">
-                    Prediksi Multi-Task GRU — Pekan {detail.forecast.next_week_number}
-                  </p>
-                  <p className="text-2xl font-bold text-slate-900">
-                    {detail.forecast.predicted_next_week_pct !== null
-                      ? `${detail.forecast.predicted_next_week_pct}%`
-                      : "Belum diprediksi"}
+                  <h3 className="text-sm font-bold text-emerald-950">Saran Pendampingan</h3>
+                  <p className="mt-1 text-xs leading-relaxed text-emerald-900">
+                    {getGuidanceSuggestion(
+                      detail.forecast.risk_category,
+                      detail.student.full_name,
+                    )}
                   </p>
                 </div>
-              </div>
+              </section>
+            </div>
 
-              <span
-                className={`rounded-full border px-3.5 py-1 text-xs font-bold ${
-                  RISK_BADGE[detail.forecast.risk_category] ?? "bg-slate-100 text-slate-700"
-                }`}
-              >
-                Status Risiko: {detail.forecast.risk_category}
-              </span>
-            </section>
-
-            {/* Historical + Dashed Forecast Chart & Attention Weights */}
+            {/* Grafik Riwayat + Perkiraan & Faktor Pekan yang Memengaruhi */}
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-              <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-7">
-                <h2 className="mb-1 text-base font-bold text-slate-900">
-                  Trajektori Historis &amp; Prediksi Pekan Depan
+              <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm lg:col-span-7">
+                <h2 className="mb-1 text-base font-bold text-stone-900">
+                  Riwayat Capaian &amp; Perkiraan Pekan Depan
                 </h2>
-                <p className="mb-4 text-xs text-slate-500">
-                  Garis solid = capaian terverifikasi; garis putus-putus = prediksi GRU pekan berikutnya.
+                <p className="mb-4 text-xs text-stone-500">
+                  Garis hijau menunjukkan capaian amalan nyata setiap pekan; garis putus-putus menunjukkan perkiraan pekan berikutnya.
                 </p>
                 <div className="h-64 w-full">
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={chartData}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                      <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                      <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
-                      <Tooltip />
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e7e5e4" />
+                      <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#57534e" }} />
+                      <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: "#57534e" }} />
+                      <Tooltip content={<StudentChartTooltip />} />
                       <Legend wrapperStyle={{ fontSize: 11 }} />
                       <Line
                         type="monotone"
                         dataKey="actual"
-                        name="Capaian Aktual (%)"
+                        name="Capaian Nyata (%)"
                         stroke="#047857"
                         strokeWidth={2.5}
                         dot={{ r: 4 }}
@@ -169,7 +224,7 @@ export default function StudentAnalyticsDetailPage() {
                       <Line
                         type="monotone"
                         dataKey="forecast"
-                        name="Prediksi Pekan Depan (%)"
+                        name="Perkiraan Pekan Depan (%)"
                         stroke="#d97706"
                         strokeWidth={2.5}
                         strokeDasharray="5 5"
@@ -181,59 +236,64 @@ export default function StudentAnalyticsDetailPage() {
                 </div>
               </section>
 
-              <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-5">
-                <h2 className="mb-1 text-base font-bold text-slate-900">
-                  Bobot Temporal Attention GRU
+              <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm lg:col-span-5">
+                <h2 className="mb-1 text-base font-bold text-stone-900">
+                  Pekan yang Paling Memengaruhi Perkiraan
                 </h2>
-                <p className="mb-4 text-xs text-slate-500">
-                  Menunjukkan pekan historis mana yang paling memengaruhi prediksi risiko siswa.
+                <p className="mb-4 text-xs text-stone-500">
+                  Menunjukkan pekan mana dari riwayat sebelumnya yang paling banyak membentuk perkiraan kondisi siswa saat ini.
                 </p>
                 <div className="h-64 w-full">
                   <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={detail.forecast.attention_weights}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                      <XAxis dataKey="week" tick={{ fontSize: 11 }} />
-                      <YAxis domain={[0, 1]} tick={{ fontSize: 11 }} />
-                      <Tooltip />
-                      <Bar dataKey="weight" name="Bobot Attention" fill="#0d9488" radius={[6, 6, 0, 0]} />
+                    <BarChart data={influenceData}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e7e5e4" />
+                      <XAxis dataKey="week" tick={{ fontSize: 11, fill: "#57534e" }} />
+                      <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: "#57534e" }} unit="%" />
+                      <Tooltip content={<StudentChartTooltip />} />
+                      <Bar
+                        dataKey="influencePct"
+                        name="Tingkat Pengaruh (%)"
+                        fill="#047857"
+                        radius={[8, 8, 0, 0]}
+                      />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
               </section>
             </div>
 
-            {/* Mentor Attitude Notes & Weekly Table */}
-            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-              <h2 className="mb-3 text-base font-bold text-slate-900">
-                Riwayat Mingguan &amp; Catatan Sikap Mentor
+            {/* Riwayat Mingguan & Catatan Mentor */}
+            <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+              <h2 className="mb-3 text-base font-bold text-stone-900">
+                Riwayat Mingguan &amp; Catatan Mentor
               </h2>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
-                    <tr className="border-b border-slate-200 text-slate-500">
-                      <th className="py-2 pr-3">Pekan</th>
-                      <th className="py-2 pr-3">Yaumiyah</th>
-                      <th className="py-2 pr-3">Shalat Wajib</th>
-                      <th className="py-2 pr-3">Pemahaman</th>
-                      <th className="py-2 pr-3">Sentimen</th>
-                      <th className="py-2">Catatan Sikap Mentor</th>
+                    <tr className="border-b border-stone-200 text-stone-500">
+                      <th className="py-2.5 pr-3 font-semibold">Pekan</th>
+                      <th className="py-2.5 pr-3 font-semibold">Amalan Harian</th>
+                      <th className="py-2.5 pr-3 font-semibold">Shalat Wajib</th>
+                      <th className="py-2.5 pr-3 font-semibold">Pemahaman</th>
+                      <th className="py-2.5 pr-3 font-semibold">Suasana &amp; Sikap</th>
+                      <th className="py-2.5 font-semibold">Catatan Mentor</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-stone-100">
                     {detail.history.map((h) => (
-                      <tr key={h.week_id}>
-                        <td className="py-2.5 pr-3 font-semibold text-slate-800">{h.label}</td>
-                        <td className="py-2.5 pr-3">{h.yaumiyah_completion_pct.toFixed(1)}%</td>
-                        <td className="py-2.5 pr-3">{h.mandatory_prayer_pct.toFixed(1)}%</td>
-                        <td className="py-2.5 pr-3">
-                          {h.comprehension_score !== null ? `${h.comprehension_score} / 5` : "N/A"}
+                      <tr key={h.week_id} className="hover:bg-stone-50/50">
+                        <td className="py-3 pr-3 font-semibold text-stone-800">{h.label}</td>
+                        <td className="py-3 pr-3">{h.yaumiyah_completion_pct.toFixed(1)}%</td>
+                        <td className="py-3 pr-3">{h.mandatory_prayer_pct.toFixed(1)}%</td>
+                        <td className="py-3 pr-3">
+                          {h.comprehension_score !== null ? `${h.comprehension_score} / 5` : "Tidak hadir"}
                         </td>
-                        <td className="py-2.5 pr-3">
-                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
-                            {h.sentiment}
+                        <td className="py-3 pr-3">
+                          <span className="rounded-full border border-stone-200 bg-stone-50 px-2.5 py-0.5 text-[11px] font-semibold text-stone-700">
+                            {getSentimentLabel(h.sentiment)}
                           </span>
                         </td>
-                        <td className="py-2.5 text-slate-600">{h.attitude_notes || "-"}</td>
+                        <td className="py-3 text-stone-600">{h.attitude_notes || "-"}</td>
                       </tr>
                     ))}
                   </tbody>

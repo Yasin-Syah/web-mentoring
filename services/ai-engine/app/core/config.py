@@ -1,4 +1,5 @@
 import json
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,8 @@ def _default_layout_path() -> Path:
 
 
 def _default_storage_dir() -> Path:
+    if os.environ.get("VERCEL"):
+        return Path("/tmp/mentoring-storage")
     service_root = Path(__file__).resolve().parents[2]
     return service_root / "storage"
 
@@ -37,7 +40,10 @@ class Settings(BaseSettings):
     OMR_LAYOUT_PATH: str = str(_default_layout_path())
     LLM_API_KEY: str = ""
     GEMINI_API_KEY: str = ""
+    GEMINI_ASR_MODEL: str = "gemini-2.5-flash"
     OPENAI_API_KEY: str = ""
+    GROQ_API_KEY: str = ""
+    GROQ_WHISPER_MODEL: str = "whisper-large-v3-turbo"
     OLLAMA_BASE_URL: str = ""
     OLLAMA_MODEL: str = "qwen2.5:7b-instruct"
     LLM_PROVIDER: str = "auto"

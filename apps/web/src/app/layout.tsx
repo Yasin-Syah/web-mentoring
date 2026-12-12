@@ -5,7 +5,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Mentoring Islami — Sekolah Alam Purwakarta",
   description:
-    "Sistem Informasi Terpadu Program Mentoring Islami Sekolah Alam Purwakarta: Mutaba'ah Yaumiyah OMR, Laporan NLP, dan Dashboard BI.",
+    "Sistem Pendampingan & Pemantauan Mentoring Islami Sekolah Alam Purwakarta untuk catatan amalan siswa, laporan pembinaan, dan perkembangan pekanan.",
 };
 
 export default function RootLayout({
@@ -15,7 +15,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="id">
-      <body className="min-h-screen bg-slate-50 text-slate-900 antialiased">
+      <body className="min-h-screen bg-[#FAF8F5] text-stone-900 antialiased">
         <AuthProvider>{children}</AuthProvider>
       </body>
     </html>

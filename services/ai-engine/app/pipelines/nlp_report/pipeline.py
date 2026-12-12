@@ -75,12 +75,17 @@ def run_nlp_report_pipeline(
 
     if audio_path and not transcript:
         settings = get_settings()
-        clean_wav, vad_metadata = prepare_audio_for_asr(
-            audio_path,
-            output_dir=settings.storage_path / "nlp" / "tmp",
-        )
         initial_prompt = build_dynamic_initial_prompt(roster, material_title=material_title)
-        asr_out = transcribe_audio(clean_wav, initial_prompt=initial_prompt)
+        if settings.GEMINI_API_KEY.strip():
+            # Cloud Gemini mode accepts native audio (webm/wav/ogg/mp3) directly without ffmpeg
+            asr_input: str | Path = audio_path
+            vad_metadata = {"mode": "gemini_direct_audio", "kept_speech_sec": None}
+        else:
+            asr_input, vad_metadata = prepare_audio_for_asr(
+                audio_path,
+                output_dir=settings.storage_path / "nlp" / "tmp",
+            )
+        asr_out = transcribe_audio(asr_input, initial_prompt=initial_prompt)
         transcript = asr_out["transcript"]
         asr_metadata = {
             "model_size": asr_out["model_size"],

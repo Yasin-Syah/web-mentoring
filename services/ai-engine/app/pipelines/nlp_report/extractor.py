@@ -22,6 +22,10 @@ _ABSENT_PATTERNS: list[tuple[AttendanceType, tuple[str, ...]]] = [
 _POSITIVE_CUES = (
     "sangat paham",
     "paham sekali",
+    "sangat-sangat baik",
+    "sangat baik",
+    "sangat positif",
+    "cukup paham",
     "sangat aktif",
     "aktif",
     "antusias",
@@ -37,6 +41,7 @@ _POSITIVE_CUES = (
     "khusyuk",
     "membantu",
     "santun",
+    "positif",
 )
 
 _NEGATIVE_CUES = (
@@ -200,7 +205,7 @@ def _split_clauses(transcript: str) -> list[str]:
     raw_sentences = [s.strip() for s in re.split(r"[.!?\n]+", transcript) if s.strip()]
     clauses: list[str] = []
     splitter = re.compile(
-        r"(?:,\s*(?:sedangkan|sementara|lalu|terus|kemudian|kalau|adapun)\b|\b(?:sedangkan|sementara itu|adapun)\b)",
+        r"(?:,\s*(?:sedangkan|sementara|lalu|terus|kemudian|kalau|adapun)\b|\b(?:sedangkan|sementara itu|adapun)\b|\b(?=untuk\s+kelasnya\b))",
         flags=re.IGNORECASE,
     )
     for sent in raw_sentences:
@@ -231,9 +236,44 @@ def _infer_sentiment_and_score(text_lower: str, attendance: AttendanceType) -> t
         score = 2 if neg_hits >= 2 or any(k in text_lower for k in ("belum paham", "kesulitan", "pasif")) else 3
         return SentimentType.BUTUH_PERHATIAN, score
     if pos_hits > neg_hits:
-        strong = any(k in text_lower for k in ("sangat paham", "paham sekali", "sangat aktif", "baik sekali", "menonjol", "hafal"))
+        strong = any(
+            k in text_lower
+            for k in (
+                "sangat paham",
+                "paham sekali",
+                "sangat-sangat baik",
+                "sangat baik",
+                "sangat positif",
+                "sangat aktif",
+                "baik sekali",
+                "menonjol",
+                "hafal",
+            )
+        )
         return SentimentType.POSITIF, (5 if strong or pos_hits >= 2 else 4)
     return SentimentType.NETRAL, 3
+
+
+_COLLECTIVE_RE = re.compile(
+    r"\b(semuanya|semua\s+(?:siswa|anak|murid)|seluruhnya|seluruh\s+(?:siswa|anak|murid|kelas)|"
+    r"(?:setiap|tiap|siap)\s+(?:siswa|anak|murid)|kelasnya|kelas\s+berjalan|suasana\s+kelas|keseluruhannya)\b",
+    flags=re.IGNORECASE,
+)
+_EXCEPTION_RE = re.compile(r"\b(terkecuali|kecuali|selain)\b", flags=re.IGNORECASE)
+
+
+def _match_tokens_in_text(
+    text: str,
+    sorted_tokens: Sequence[str],
+) -> list[tuple[int, int, str]]:
+    text_lower = text.lower()
+    matched_spans: list[tuple[int, int, str]] = []
+    for tok in sorted_tokens:
+        for m in re.finditer(rf"\b{re.escape(tok)}\b", text_lower):
+            overlaps = any(not (m.end() <= s_idx or m.start() >= e_idx) for s_idx, e_idx, _ in matched_spans)
+            if not overlaps:
+                matched_spans.append((m.start(), m.end(), tok))
+    return matched_spans
 
 
 def _heuristic_extract(
@@ -255,52 +295,141 @@ def _heuristic_extract(
 
     sorted_tokens = sorted(token_to_students.keys(), key=len, reverse=True)
 
-    # Collect per-entity mentions (resolved student_id OR ambiguous token key)
+    # Track per-entity direct mentions and explicit exceptions ("semuanya ... kecuali X")
     entity_clauses: dict[str, list[str]] = {}
     entity_meta: dict[str, tuple[str | None, str, bool, list[str]]] = {}
+    excepted_overrides: dict[str, dict[str, Any]] = {}
+
+    has_collective_statement = False
+    group_default_sentiment = SentimentType.NETRAL
+    group_default_score: int | None = None
+    group_evidence_quotes: list[str] = []
 
     for clause in clauses:
         clause_lower = clause.lower()
-        matched_spans: list[tuple[int, int, str]] = []
-        for tok in sorted_tokens:
-            for m in re.finditer(rf"\b{re.escape(tok)}\b", clause_lower):
-                overlaps = any(not (m.end() <= s_idx or m.start() >= e_idx) for s_idx, e_idx, _ in matched_spans)
-                if not overlaps:
-                    matched_spans.append((m.start(), m.end(), tok))
+        is_collective = bool(_COLLECTIVE_RE.search(clause_lower))
+        exc_match = _EXCEPTION_RE.search(clause_lower)
 
-        for _, _, tok in matched_spans:
+        if is_collective:
+            has_collective_statement = True
+            group_evidence_quotes.append(clause)
+
+        if exc_match:
+            base_part = clause[: exc_match.start()].strip(" ,;")
+            exc_part = clause[exc_match.end() :].strip(" ,;")
+            base_lower = base_part.lower()
+            exc_lower = exc_part.lower()
+
+            if is_collective:
+                b_sent, b_score = _infer_sentiment_and_score(base_lower, AttendanceType.HADIR)
+                if b_sent == SentimentType.POSITIF:
+                    group_default_sentiment = SentimentType.POSITIF
+                    group_default_score = max(group_default_score or 0, b_score or 4)
+
+            # Students named in base_part (before kecuali) are evaluated normally
+            for start_i, end_i, tok in _match_tokens_in_text(base_part, sorted_tokens):
+                candidates = token_to_students[tok]
+                if len(candidates) == 1:
+                    sid = candidates[0]
+                    key = f"student:{sid}"
+                    entity_clauses.setdefault(key, []).append(base_part)
+                    entity_meta.setdefault(key, (sid, base_part[start_i:end_i] or tok, False, []))
+                else:
+                    key = f"ambiguous:{tok}"
+                    entity_clauses.setdefault(key, []).append(base_part)
+                    entity_meta.setdefault(key, (None, tok.title(), True, list(candidates)))
+
+            # Students named in exc_part (after kecuali) receive the inverse of base_part
+            for start_i, end_i, tok in _match_tokens_in_text(exc_part, sorted_tokens):
+                candidates = token_to_students[tok]
+                raw_name = exc_part[start_i:end_i] or tok
+                if len(candidates) == 1:
+                    sid = candidates[0]
+                    key = f"student:{sid}"
+                    entity_clauses.setdefault(key, []).append(clause)
+                    entity_meta.setdefault(key, (sid, raw_name, False, []))
+
+                    explicit_absent = _infer_attendance(exc_lower)
+                    is_attendance_clause = bool(re.search(r"\b(hadir|datang|masuk)\b", base_lower)) and not any(
+                        cue in base_lower for cue in ("paham", "pemahaman", "baik", "bagus", "aktif", "positif")
+                    )
+                    if is_attendance_clause:
+                        att = explicit_absent if explicit_absent != AttendanceType.HADIR else AttendanceType.ALPA
+                        excepted_overrides[sid] = {
+                            "attendance": att,
+                            "comprehension_score": None,
+                            "sentiment": SentimentType.NETRAL if att == AttendanceType.IZIN else SentimentType.BUTUH_PERHATIAN,
+                            "notes": f"Siswa tercatat {att.value} (pengecualian dari pernyataan kehadiran kelompok).",
+                        }
+                    else:
+                        excepted_overrides[sid] = {
+                            "attendance": AttendanceType.HADIR,
+                            "comprehension_score": 2,
+                            "sentiment": SentimentType.BUTUH_PERHATIAN,
+                            "notes": f"Perlu pendampingan tambahan pada pemahaman materi {material_title} (pengecualian dari capaian kelompok).",
+                        }
+                else:
+                    key = f"ambiguous:{tok}"
+                    entity_clauses.setdefault(key, []).append(clause)
+                    entity_meta.setdefault(key, (None, tok.title(), True, list(candidates)))
+            continue
+
+        # Normal (non-exception) clause
+        matched_spans = _match_tokens_in_text(clause, sorted_tokens)
+        if is_collective and not matched_spans:
+            c_sent, c_score = _infer_sentiment_and_score(clause_lower, AttendanceType.HADIR)
+            if c_sent == SentimentType.POSITIF:
+                group_default_sentiment = SentimentType.POSITIF
+                group_default_score = max(group_default_score or 0, c_score or 4)
+            elif c_sent == SentimentType.BUTUH_PERHATIAN and group_default_sentiment == SentimentType.NETRAL:
+                group_default_sentiment = SentimentType.BUTUH_PERHATIAN
+                group_default_score = c_score
+
+        for start_i, end_i, tok in matched_spans:
             candidates = token_to_students[tok]
             if len(candidates) == 1:
                 sid = candidates[0]
                 key = f"student:{sid}"
                 entity_clauses.setdefault(key, []).append(clause)
-                entity_meta.setdefault(key, (sid, clause[clause_lower.find(tok) : clause_lower.find(tok) + len(tok)] or tok, False, []))
+                entity_meta.setdefault(key, (sid, clause[start_i:end_i] or tok, False, []))
             else:
-                # Ambiguous collision across multiple students in roster
                 key = f"ambiguous:{tok}"
                 entity_clauses.setdefault(key, []).append(clause)
                 entity_meta.setdefault(key, (None, tok.title(), True, list(candidates)))
 
     extracted_students: list[StudentProgressExtraction] = []
+    seen_sids: set[str] = set()
+    ambiguous_candidates: set[str] = set()
+
     for key, quotes in entity_clauses.items():
         sid, mentioned_name, is_ambiguous, candidates = entity_meta[key]
         combined_text = ". ".join(quotes)
         combined_lower = combined_text.lower()
-        attendance = _infer_attendance(combined_lower)
-        sentiment, score = _infer_sentiment_and_score(combined_lower, attendance)
 
-        if attendance != AttendanceType.HADIR:
-            notes = f"Siswa tercatat {attendance.value} berdasarkan laporan mentor."
-        elif sentiment == SentimentType.POSITIF:
-            notes = f"Menunjukkan pemahaman dan sikap positif pada materi {material_title}."
-        elif sentiment == SentimentType.BUTUH_PERHATIAN:
-            notes = "Memerlukan pendampingan tambahan terkait fokus dan pemahaman materi."
+        if sid and sid in excepted_overrides:
+            ov = excepted_overrides[sid]
+            attendance = ov["attendance"]
+            sentiment = ov["sentiment"]
+            score = ov["comprehension_score"]
+            notes = ov["notes"]
         else:
-            notes = "Mengikuti kegiatan mentoring dengan cukup baik."
+            attendance = _infer_attendance(combined_lower)
+            sentiment, score = _infer_sentiment_and_score(combined_lower, attendance)
+            if attendance != AttendanceType.HADIR:
+                notes = f"Siswa tercatat {attendance.value} berdasarkan laporan mentor."
+            elif sentiment == SentimentType.POSITIF:
+                notes = f"Menunjukkan pemahaman dan sikap positif pada materi {material_title}."
+            elif sentiment == SentimentType.BUTUH_PERHATIAN:
+                notes = "Memerlukan pendampingan tambahan terkait fokus dan pemahaman materi."
+            else:
+                notes = "Mengikuti kegiatan mentoring dengan cukup baik."
 
         if is_ambiguous:
+            ambiguous_candidates.update(candidates)
             candidate_names = ", ".join(student_by_id[c].full_name for c in candidates if c in student_by_id)
             notes = f"Panggilan '{mentioned_name}' merujuk lebih dari satu siswa ({candidate_names}). {notes}"
+        elif sid:
+            seen_sids.add(sid)
 
         extracted_students.append(
             StudentProgressExtraction(
@@ -316,6 +445,34 @@ def _heuristic_extract(
                 evidence_quote=combined_text[:300],
             )
         )
+
+    # Propagate collective group statement to remaining roster students not individually named
+    if has_collective_statement:
+        collective_quote = "; ".join(dict.fromkeys(group_evidence_quotes))[:300]
+        eff_score = group_default_score if group_default_score is not None else (
+            4 if group_default_sentiment == SentimentType.POSITIF else 3
+        )
+        for s in roster:
+            if s.student_id in seen_sids or s.student_id in ambiguous_candidates:
+                continue
+            extracted_students.append(
+                StudentProgressExtraction(
+                    student_id=s.student_id,
+                    mentioned_name=s.full_name,
+                    mentioned_in_report=True,
+                    attendance=AttendanceType.HADIR,
+                    comprehension_score=eff_score,
+                    attitude_notes=(
+                        f"Mengikuti pernyataan kolektif mentor: baik & positif pada materi {material_title}."
+                        if group_default_sentiment == SentimentType.POSITIF
+                        else "Mengikuti pernyataan kehadiran/progres kolektif kelompok."
+                    ),
+                    sentiment=group_default_sentiment,
+                    ambiguous_entity=False,
+                    candidate_student_ids=[],
+                    evidence_quote=collective_quote,
+                )
+            )
 
     summary = (
         clauses[0]

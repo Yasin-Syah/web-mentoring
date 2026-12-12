@@ -31,6 +31,7 @@ import {
   fetchMentorSession,
   fetchOmrLayout,
   fetchWeeks,
+  resolveStorageUrl,
   saveMentorAttendance,
   submitNlpJob,
   submitOmrJob,
@@ -41,6 +42,7 @@ import { SplitScreenNlpVerifier } from "@/components/SplitScreenNlpVerifier";
 import { SplitScreenOmrVerifier } from "@/components/SplitScreenOmrVerifier";
 import { clearOfflineDraft, loadOfflineDraft, saveOfflineDraft } from "@/lib/offlineDrafts";
 import { useAuth } from "@/lib/auth";
+import { getJobStatusBadgeClass, getJobStatusLabel } from "@/lib/uiLabels";
 
 type TabKey = "materi" | "omr" | "nlp";
 
@@ -130,7 +132,7 @@ export default function MentorSessionPage() {
           setAudioBlob((prev) => prev ?? draft.audioBlob);
           setAudioPreviewUrl((prev) => prev ?? URL.createObjectURL(draft.audioBlob!));
         }
-        setOfflineDraftNotice("Draf rekaman/teks lokal dipulihkan dari IndexedDB.");
+        setOfflineDraftNotice("Rekaman atau catatan sebelumnya tersimpan otomatis di perangkat ini.");
       }
 
       const firstStudentId = detail.group.students[0]?.id ?? "";
@@ -198,9 +200,12 @@ export default function MentorSessionPage() {
             if (res.submission_id) setActiveSubmissionId(res.submission_id);
             if (res.warped_image_url) setWarpedImageUrl(res.warped_image_url);
             if (Array.isArray(res.cells)) setGridCells(res.cells);
-            setBannerMsg("Ekstraksi OMR selesai. Silakan cek dan konfirmasi pada Split-Screen Verifier.");
+            setBannerMsg("Pembacaan lembar amalan selesai. Silakan cek dan konfirmasi kotak di bawah.");
           } else if (job.status === "failed") {
-            setErrorMsg(job.error_message || "Pemrosesan gambar OMR gagal. Pastikan 4 ArUco corner terlihat jelas.");
+            setErrorMsg(
+              job.error_message ||
+                "Foto lembar amalan belum terbaca jelas. Pastikan kertas terang dan keempat sudutnya terlihat di kamera.",
+            );
           }
         }
       } catch {
@@ -234,9 +239,12 @@ export default function MentorSessionPage() {
             if (Array.isArray(res.students)) setProgressCards(res.students);
             await clearOfflineDraft(weekId);
             setOfflineDraftNotice(null);
-            setBannerMsg("Ekstraksi laporan NLP selesai. Silakan cek pada Split-Screen Verifier.");
+            setBannerMsg("Catatan laporan per siswa sudah dirangkum. Silakan cek kesesuaiannya di bawah.");
           } else if (job.status === "failed") {
-            setErrorMsg(job.error_message || "Ekstraksi NLP gagal diproses.");
+            setErrorMsg(
+              job.error_message ||
+                "Laporan belum dapat dirangkum otomatis. Silakan periksa rekaman atau ketik catatan ringkas.",
+            );
           }
         }
       } catch {
@@ -277,9 +285,9 @@ export default function MentorSessionPage() {
       setOmrJobId(accepted.job_id);
       setOmrJobStatus(accepted.status);
       setActiveSubmissionId(accepted.reference_id);
-      setBannerMsg(`Job OMR diterima (HTTP 202) — memproses di latar belakang...`);
+      setBannerMsg("Foto diterima — sedang membaca lembar amalan...");
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Gagal mengunggah foto OMR");
+      setErrorMsg(err instanceof Error ? err.message : "Gagal mengunggah foto lembar amalan");
     }
   };
 
@@ -307,9 +315,9 @@ export default function MentorSessionPage() {
         })),
       );
       setOmrJobStatus("verified");
-      setBannerMsg("Verifikasi OMR tersimpan ke database & tercatat di ai_evaluation_logs.");
+      setBannerMsg("Lembar amalan berhasil dikonfirmasi dan disimpan.");
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Gagal memverifikasi OMR");
+      setErrorMsg(err instanceof Error ? err.message : "Gagal menyimpan verifikasi lembar amalan");
     } finally {
       setVerifyingOmr(false);
     }
@@ -318,7 +326,9 @@ export default function MentorSessionPage() {
   const startRecording = async () => {
     setErrorMsg(null);
     if (typeof window === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-      setErrorMsg("Browser ini tidak mendukung MediaRecorder API.");
+      setErrorMsg(
+        "Perangkat atau browser ini belum mendukung rekam suara langsung. Silakan gunakan tab Ketik Teks.",
+      );
       return;
     }
     try {
@@ -339,7 +349,7 @@ export default function MentorSessionPage() {
           audioBlob: blob,
           updatedAt: Date.now(),
         });
-        setOfflineDraftNotice("Rekaman audio tersimpan sementara di IndexedDB.");
+        setOfflineDraftNotice("Rekaman suara tersimpan otomatis di perangkat ini.");
       };
       recorder.start();
       mediaRecorderRef.current = recorder;
@@ -416,10 +426,12 @@ export default function MentorSessionPage() {
       setNlpJobId(accepted.job_id);
       setNlpJobStatus(accepted.status);
       setActiveSessionId(accepted.reference_id);
-      setBannerMsg("Laporan mentoring diterima (HTTP 202) — memproses ekstraksi NLP...");
+      setBannerMsg("Laporan diterima — sedang mendengarkan dan merangkum catatan per siswa...");
     } catch (err) {
-      setOfflineDraftNotice("Koneksi terputus — draf audio & teks aman tersimpan di IndexedDB.");
-      setErrorMsg(err instanceof Error ? err.message : "Gagal mengirim laporan NLP");
+      setOfflineDraftNotice(
+        "Koneksi terputus — rekaman suara dan catatan Anda aman tersimpan di perangkat ini.",
+      );
+      setErrorMsg(err instanceof Error ? err.message : "Gagal mengirim laporan mentoring");
     }
   };
 
@@ -439,7 +451,9 @@ export default function MentorSessionPage() {
     }
     const unresolved = progressCards.find((c) => !c.student_id);
     if (unresolved) {
-      setErrorMsg(`Harap pilih siswa yang tepat untuk entitas ambigu "${unresolved.mentioned_name || unresolved.student_name}" sebelum menyimpan.`);
+      setErrorMsg(
+        `Mohon pilih nama siswa yang sesuai untuk "${unresolved.mentioned_name || unresolved.student_name}" sebelum menyimpan.`,
+      );
       return;
     }
     setVerifyingNlp(true);
@@ -457,9 +471,9 @@ export default function MentorSessionPage() {
       });
       setNlpJobStatus("verified");
       setProgressCards((prev) => prev.map((c) => ({ ...c, status: "verified", ambiguous_entity: false })));
-      setBannerMsg("Progres seluruh siswa telah terverifikasi & tercatat di ai_evaluation_logs.");
+      setBannerMsg("Perkembangan seluruh siswa berhasil dikonfirmasi dan disimpan.");
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Gagal menyimpan verifikasi NLP");
+      setErrorMsg(err instanceof Error ? err.message : "Gagal menyimpan laporan perkembangan siswa");
     } finally {
       setVerifyingNlp(false);
     }
@@ -467,43 +481,46 @@ export default function MentorSessionPage() {
 
   if (isLoading || loadingPage) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50">
-        <Loader2 className="h-6 w-6 animate-spin text-emerald-700" />
+      <div className="flex min-h-screen items-center justify-center bg-[#FAF8F5]">
+        <div className="flex items-center gap-3 rounded-2xl border border-stone-200 bg-white px-5 py-3.5 shadow-sm">
+          <Loader2 className="h-5 w-5 animate-spin text-emerald-700" />
+          <span className="text-sm font-medium text-stone-700">Memuat jadwal mentoring...</span>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 pb-12">
-      {/* Mobile-friendly top header */}
-      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
+    <div className="min-h-screen bg-[#FAF8F5] pb-14">
+      {/* Header ramah seluler */}
+      <header className="sticky top-0 z-20 border-b border-stone-200 bg-white/95 backdrop-blur-sm">
         <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 px-4 py-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-700 text-white">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-800 text-white shadow-sm">
               <Trees className="h-5 w-5" />
             </div>
             <div className="min-w-0">
-              <h1 className="truncate text-sm font-bold text-slate-900">
+              <h1 className="truncate text-sm font-bold text-stone-900 sm:text-base">
                 {sessionData?.group.name ?? "Sesi Mentoring"}
               </h1>
-              <p className="truncate text-xs text-slate-500">
+              <p className="truncate text-xs text-stone-500">
                 {user?.full_name} • {sessionData?.group.grade_level}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             {user?.role === "admin_sekolah" && (
               <Link
                 href="/admin"
-                className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700"
+                className="rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs font-semibold text-stone-700 transition hover:bg-stone-100"
               >
-                Admin
+                Kelola Sekolah
               </Link>
             )}
             <button
               onClick={logout}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-red-50 hover:text-red-700"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold text-stone-600 transition hover:bg-rose-50 hover:text-rose-700"
             >
               <LogOut className="h-3.5 w-3.5" />
               Keluar
@@ -511,7 +528,7 @@ export default function MentorSessionPage() {
           </div>
         </div>
 
-        {/* Week Selector strip */}
+        {/* Pemilih Pekan */}
         <div className="mx-auto flex max-w-4xl gap-1.5 overflow-x-auto px-4 pb-2.5">
           {weeks.map((w) => {
             const active = w.id === weekId;
@@ -519,10 +536,10 @@ export default function MentorSessionPage() {
               <Link
                 key={w.id}
                 href={`/mentor/sesi/${w.id}`}
-                className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition ${
+                className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
                   active
-                    ? "bg-emerald-700 text-white"
-                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    ? "bg-emerald-800 text-white shadow-sm"
+                    : "bg-stone-100 text-stone-600 hover:bg-stone-200"
                 }`}
               >
                 Pekan {w.week_number}
@@ -531,95 +548,117 @@ export default function MentorSessionPage() {
           })}
         </div>
 
-        {/* 3 Integrated Tabs */}
-        <div className="mx-auto grid max-w-4xl grid-cols-3 border-t border-slate-100 px-2">
+        {/* 3 Tab Berurutan Ramah Sentuhan */}
+        <div className="mx-auto grid max-w-4xl grid-cols-3 gap-1 border-t border-stone-100 px-2 py-1.5 sm:px-4">
           <button
             onClick={() => setActiveTab("materi")}
-            className={`flex items-center justify-center gap-1.5 border-b-2 py-2.5 text-xs font-semibold transition ${
+            className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-[11px] font-semibold transition sm:text-xs ${
               activeTab === "materi"
-                ? "border-emerald-700 text-emerald-800"
-                : "border-transparent text-slate-500"
+                ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200"
+                : "text-stone-500 hover:bg-stone-50 hover:text-stone-800"
             }`}
           >
-            <BookOpen className="h-4 w-4" />
-            <span>Materi & Absensi</span>
+            <BookOpen className="h-4 w-4 shrink-0" />
+            <span className="truncate">1. Materi &amp; Absensi</span>
           </button>
           <button
             onClick={() => setActiveTab("omr")}
-            className={`flex items-center justify-center gap-1.5 border-b-2 py-2.5 text-xs font-semibold transition ${
+            className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-[11px] font-semibold transition sm:text-xs ${
               activeTab === "omr"
-                ? "border-emerald-700 text-emerald-800"
-                : "border-transparent text-slate-500"
+                ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200"
+                : "text-stone-500 hover:bg-stone-50 hover:text-stone-800"
             }`}
           >
-            <Camera className="h-4 w-4" />
-            <span>Scan Amalan</span>
+            <Camera className="h-4 w-4 shrink-0" />
+            <span className="truncate">2. Foto Amalan</span>
           </button>
           <button
             onClick={() => setActiveTab("nlp")}
-            className={`flex items-center justify-center gap-1.5 border-b-2 py-2.5 text-xs font-semibold transition ${
+            className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-[11px] font-semibold transition sm:text-xs ${
               activeTab === "nlp"
-                ? "border-emerald-700 text-emerald-800"
-                : "border-transparent text-slate-500"
+                ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200"
+                : "text-stone-500 hover:bg-stone-50 hover:text-stone-800"
             }`}
           >
-            <Mic className="h-4 w-4" />
-            <span>Laporan NLP</span>
+            <Mic className="h-4 w-4 shrink-0" />
+            <span className="truncate">3. Laporan Mentoring</span>
           </button>
         </div>
       </header>
 
-      <main className={`mx-auto space-y-4 px-4 pt-4 ${activeTab === "omr" || activeTab === "nlp" ? "max-w-6xl" : "max-w-4xl"}`}>
+      <main
+        className={`mx-auto space-y-4 px-4 pt-5 ${
+          activeTab === "omr" || activeTab === "nlp" ? "max-w-6xl" : "max-w-4xl"
+        }`}
+      >
         {bannerMsg && (
-          <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <div className="flex items-center gap-2.5 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900 shadow-xs">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
             <span>{bannerMsg}</span>
           </div>
         )}
         {errorMsg && (
-          <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700">
+          <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800 shadow-xs">
             {errorMsg}
           </div>
         )}
 
-        {/* TAB 1: Materi & Absensi Sesi */}
+        {/* TAB 1: 1. Materi & Absensi */}
         {activeTab === "materi" && (
           <div className="space-y-4">
-            <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div className="mb-2 flex items-center justify-between">
-                <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+            <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800">
                   Kurikulum Pekan {sessionData?.week.week_number} • {sessionData?.group.grade_level}
                 </span>
-                <span className="text-[11px] text-slate-400">
+                <span className="text-xs text-stone-400">
                   {sessionData?.week.start_date} s.d. {sessionData?.week.end_date}
                 </span>
               </div>
               {sessionData?.material ? (
                 <>
-                  <h2 className="text-base font-bold text-slate-900">{sessionData.material.title}</h2>
-                  <p className="mt-2 rounded-xl bg-slate-50 p-3 text-xs leading-relaxed text-slate-700">
-                    <strong className="block text-slate-900">Target Capaian Kunci:</strong>
+                  <h2 className="text-base font-bold text-stone-900 sm:text-lg">
+                    {sessionData.material.title}
+                  </h2>
+                  <div className="mt-3 rounded-xl border border-stone-100 bg-stone-50 p-3.5 text-xs leading-relaxed text-stone-700 sm:text-sm">
+                    <strong className="mb-1 block text-stone-900">Target Capaian Pekan Ini:</strong>
                     {sessionData.material.key_objectives}
-                  </p>
+                  </div>
+                  {sessionData.material.file_url && (
+                    <div className="mt-3.5">
+                      <a
+                        href={resolveStorageUrl(sessionData.material.file_url) ?? "#"}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-900 transition hover:bg-emerald-100 sm:text-sm"
+                      >
+                        <FileText className="h-4 w-4 text-emerald-800" />
+                        Buka / Unduh Materi (PDF)
+                      </a>
+                    </div>
+                  )}
                 </>
               ) : (
-                <p className="text-xs text-slate-500">
-                  Admin sekolah belum mengunggah materi untuk pekan dan jenjang ini.
+                <p className="text-xs text-stone-500 sm:text-sm">
+                  Admin sekolah belum mengunggah materi pembinaan untuk pekan dan jenjang ini.
                 </p>
               )}
             </section>
 
-            <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <h3 className="text-sm font-bold text-slate-900">Absensi & Lokasi Saung Mentor</h3>
-              <div className="mt-3 space-y-3">
-                <div className="flex gap-2">
+            <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+              <h3 className="text-base font-bold text-stone-900">Absensi &amp; Lokasi Mentoring</h3>
+              <p className="mt-0.5 text-xs text-stone-500">
+                Catat kehadiran Anda dan lokasi saung kegiatan hari ini.
+              </p>
+              <div className="mt-4 space-y-4">
+                <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     onClick={() => setMentorPresent(true)}
-                    className={`flex-1 rounded-lg border py-2 text-xs font-semibold transition ${
+                    className={`flex min-h-[46px] items-center justify-center rounded-xl border px-3 py-2.5 text-xs font-semibold transition sm:text-sm ${
                       mentorPresent
-                        ? "border-emerald-600 bg-emerald-50 text-emerald-800"
-                        : "border-slate-200 bg-white text-slate-600"
+                        ? "border-emerald-700 bg-emerald-50 text-emerald-900 ring-1 ring-emerald-200"
+                        : "border-stone-200 bg-white text-stone-600 hover:bg-stone-50"
                     }`}
                   >
                     Hadir Mengajar
@@ -627,10 +666,10 @@ export default function MentorSessionPage() {
                   <button
                     type="button"
                     onClick={() => setMentorPresent(false)}
-                    className={`flex-1 rounded-lg border py-2 text-xs font-semibold transition ${
+                    className={`flex min-h-[46px] items-center justify-center rounded-xl border px-3 py-2.5 text-xs font-semibold transition sm:text-sm ${
                       !mentorPresent
-                        ? "border-rose-600 bg-rose-50 text-rose-800"
-                        : "border-slate-200 bg-white text-slate-600"
+                        ? "border-rose-600 bg-rose-50 text-rose-800 ring-1 ring-rose-200"
+                        : "border-stone-200 bg-white text-stone-600 hover:bg-stone-50"
                     }`}
                   >
                     Berhalangan / Digantikan
@@ -638,7 +677,7 @@ export default function MentorSessionPage() {
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  <label className="mb-1.5 block text-xs font-semibold text-stone-700">
                     Catatan Lokasi / Saung
                   </label>
                   <input
@@ -646,7 +685,7 @@ export default function MentorSessionPage() {
                     value={locationNote}
                     onChange={(e) => setLocationNote(e.target.value)}
                     placeholder="Contoh: Saung Pinus Atas"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    className="w-full rounded-xl border border-stone-200 bg-stone-50/40 px-3.5 py-2.5 text-sm text-stone-900 outline-none focus:border-emerald-700 focus:bg-white focus:ring-2 focus:ring-emerald-100"
                   />
                 </div>
 
@@ -654,9 +693,13 @@ export default function MentorSessionPage() {
                   type="button"
                   disabled={savingAttendance}
                   onClick={handleSaveAttendance}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                  className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-800 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-900 disabled:opacity-60"
                 >
-                  {savingAttendance ? <Loader2 className="h-4 w-4 animate-spin" /> : <ClipboardCheck className="h-4 w-4" />}
+                  {savingAttendance ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <ClipboardCheck className="h-4 w-4" />
+                  )}
                   Simpan Absensi Sesi
                 </button>
               </div>
@@ -664,26 +707,46 @@ export default function MentorSessionPage() {
           </div>
         )}
 
-        {/* TAB 2: Unggah Foto Scan Amalan (OMR) */}
+        {/* TAB 2: 2. Foto Amalan */}
         {activeTab === "omr" && (
           <div className="space-y-4">
-            <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-sm font-bold text-slate-900">Unggah Foto Lembar Yaumiyah (OMR)</h2>
+                <div>
+                  <h2 className="text-base font-bold text-stone-900">Unggah Foto Lembar Amalan</h2>
+                  <p className="mt-0.5 text-xs text-stone-500">
+                    Foto lembar mutaba&apos;ah yaumiyah siswa untuk dibaca otomatis.
+                  </p>
+                </div>
                 {omrJobStatus && (
-                  <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
-                    Status Job: {omrJobStatus}
+                  <span
+                    className={`rounded-full border px-3 py-1 text-xs font-semibold ${getJobStatusBadgeClass(omrJobStatus)}`}
+                  >
+                    {getJobStatusLabel(omrJobStatus)}
                   </span>
                 )}
               </div>
 
-              <form onSubmit={handleUploadOmr} className="mt-3 space-y-3">
+              {(omrJobStatus === "queued" || omrJobStatus === "processing") && (
+                <div className="mt-3 flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900">
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin text-amber-700" />
+                  <span>Sedang membaca tanda centang pada foto lembar amalan...</span>
+                </div>
+              )}
+
+              <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-900">
+                <strong>Tips foto agar terbaca rapi:</strong> Letakkan kertas di tempat datar dan terang, lalu pastikan seluruh halaman dan keempat tanda sudut kertas masuk ke bingkai kamera.
+              </div>
+
+              <form onSubmit={handleUploadOmr} className="mt-4 space-y-3.5">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Pilih Siswa</label>
+                  <label className="mb-1.5 block text-xs font-semibold text-stone-700">
+                    Pilih Siswa
+                  </label>
                   <select
                     value={selectedStudentId}
                     onChange={(e) => setSelectedStudentId(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm text-stone-900 outline-none focus:border-emerald-700"
                   >
                     {sessionData?.group.students.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -694,29 +757,29 @@ export default function MentorSessionPage() {
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    Foto Kertas Yaumiyah (Kamera / Galeri)
+                  <label className="mb-1.5 block text-xs font-semibold text-stone-700">
+                    Foto Lembar Yaumiyah (Kamera HP / Galeri)
                   </label>
                   <input
                     type="file"
                     accept="image/*"
                     capture="environment"
                     onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
-                    className="block w-full rounded-lg border border-dashed border-slate-300 bg-slate-50 p-2.5 text-xs text-slate-600"
+                    className="block w-full rounded-xl border border-dashed border-stone-300 bg-stone-50 p-3 text-xs text-stone-600 file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-800 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-emerald-900"
                   />
                 </div>
 
                 <button
                   type="submit"
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-800"
+                  className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-800 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-900"
                 >
                   <Upload className="h-4 w-4" />
-                  Kirim ke Antrean OMR (202 Accepted)
+                  Baca Lembar Amalan
                 </button>
               </form>
             </section>
 
-            {/* Split-Screen OMR Verifier */}
+            {/* Panel Pemeriksaan Lembar Amalan */}
             {omrLayout && (
               <SplitScreenOmrVerifier
                 layout={omrLayout}
@@ -732,93 +795,124 @@ export default function MentorSessionPage() {
           </div>
         )}
 
-        {/* TAB 3: Laporan Mentoring (Audio MediaRecorder / Teks + SplitScreenNlpVerifier) */}
+        {/* TAB 3: 3. Laporan Mentoring */}
         {activeTab === "nlp" && (
           <div className="space-y-4">
-            <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-sm font-bold text-slate-900">Input Laporan Mentoring (Suara / Teks)</h2>
+                <div>
+                  <h2 className="text-base font-bold text-stone-900">
+                    Ceritakan Jalannya Mentoring
+                  </h2>
+                  <p className="mt-0.5 text-xs text-stone-500">
+                    Rekam suara Anda atau tulis catatan singkat, lalu sistem membantu merangkum laporan tiap siswa.
+                  </p>
+                </div>
                 {nlpJobStatus && (
-                  <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
-                    Status Job: {nlpJobStatus}
+                  <span
+                    className={`rounded-full border px-3 py-1 text-xs font-semibold ${getJobStatusBadgeClass(nlpJobStatus)}`}
+                  >
+                    {getJobStatusLabel(nlpJobStatus)}
                   </span>
                 )}
               </div>
 
+              {(nlpJobStatus === "queued" || nlpJobStatus === "processing") && (
+                <div className="mt-3 flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900">
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin text-amber-700" />
+                  <span>Sedang mendengarkan dan merangkum catatan per siswa...</span>
+                </div>
+              )}
+
               {offlineDraftNotice && (
-                <div className="mt-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] font-medium text-sky-800">
+                <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs font-medium text-emerald-900">
                   {offlineDraftNotice}
                 </div>
               )}
 
-              {/* Sub-tab Mode Rekam Suara vs Ketik Teks */}
-              <div className="mt-3 inline-flex rounded-lg border border-slate-200 bg-slate-100 p-1">
+              <div className="mt-3 rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-3 text-xs leading-relaxed text-stone-700">
+                <p className="font-semibold text-stone-900">Panduan singkat saat bercerita:</p>
+                <p className="mt-1">
+                  Sebutkan kehadiran siswa, siapa yang sudah memahami materi dengan baik, serta siapa yang perlu pendampingan khusus pekan ini.
+                </p>
+              </div>
+
+              {/* Pilihan Rekam Suara vs Ketik Catatan */}
+              <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl bg-stone-100 p-1 sm:inline-grid sm:w-auto">
                 <button
                   type="button"
                   onClick={() => setNlpInputMode("audio")}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                  className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition ${
                     nlpInputMode === "audio"
                       ? "bg-white text-emerald-800 shadow-sm"
-                      : "text-slate-600 hover:text-slate-900"
+                      : "text-stone-600 hover:text-stone-900"
                   }`}
                 >
-                  <Mic className="h-3.5 w-3.5" />
+                  <Mic className="h-4 w-4" />
                   Rekam Suara
                 </button>
                 <button
                   type="button"
                   onClick={() => setNlpInputMode("text")}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                  className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition ${
                     nlpInputMode === "text"
                       ? "bg-white text-emerald-800 shadow-sm"
-                      : "text-slate-600 hover:text-slate-900"
+                      : "text-stone-600 hover:text-stone-900"
                   }`}
                 >
-                  <FileText className="h-3.5 w-3.5" />
-                  Ketik Teks
+                  <FileText className="h-4 w-4" />
+                  Ketik Catatan
                 </button>
               </div>
 
-              <div className="mt-3 space-y-3">
+              <div className="mt-4 space-y-4">
                 {nlpInputMode === "audio" ? (
-                  <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-                    <div className="flex flex-wrap items-center gap-2">
+                  <div className="space-y-3.5 rounded-2xl border border-stone-200 bg-stone-50/70 p-4">
+                    <div className="flex flex-col items-center gap-3 sm:flex-row sm:justify-between">
                       {!isRecording ? (
                         <button
                           type="button"
                           onClick={startRecording}
-                          className="inline-flex items-center gap-2 rounded-lg bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-700"
+                          className="inline-flex h-14 w-full items-center justify-center gap-2.5 rounded-2xl bg-rose-600 px-6 text-sm font-bold text-white shadow-sm transition hover:bg-rose-700 sm:w-auto"
                         >
-                          <Mic className="h-4 w-4" />
-                          Mulai Rekam
+                          <Mic className="h-5 w-5" />
+                          Tekan untuk Mulai Rekam
                         </button>
                       ) : (
-                        <>
+                        <div className="flex w-full flex-wrap items-center gap-2.5">
+                          <div className="inline-flex items-center gap-2 rounded-xl bg-rose-100 px-3.5 py-2.5 text-xs font-bold text-rose-800">
+                            <span className="h-2.5 w-2.5 animate-ping rounded-full bg-rose-600" />
+                            Merekam {String(Math.floor(recordSeconds / 60)).padStart(2, "0")}:
+                            {String(recordSeconds % 60).padStart(2, "0")}
+                          </div>
                           <button
                             type="button"
                             onClick={togglePauseRecording}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+                            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-white px-4 py-2 text-xs font-semibold text-stone-800 hover:bg-stone-100 sm:flex-initial"
                           >
-                            {isPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-                            {isPaused ? "Lanjut" : "Pause"}
+                            {isPaused ? (
+                              <Play className="h-4 w-4" />
+                            ) : (
+                              <Pause className="h-4 w-4" />
+                            )}
+                            {isPaused ? "Lanjut" : "Jeda"}
                           </button>
                           <button
                             type="button"
                             onClick={stopRecording}
-                            className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white"
+                            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-stone-900 px-4 py-2 text-xs font-semibold text-white hover:bg-stone-800 sm:flex-initial"
                           >
                             <Square className="h-3.5 w-3.5 fill-current" />
-                            Stop ({String(Math.floor(recordSeconds / 60)).padStart(2, "0")}:
-                            {String(recordSeconds % 60).padStart(2, "0")})
+                            Selesai Rekam
                           </button>
-                        </>
+                        </div>
                       )}
 
                       {audioBlob && !isRecording && (
                         <button
                           type="button"
                           onClick={resetRecording}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                          className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-stone-200 bg-white px-4 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100 sm:w-auto"
                         >
                           <RotateCcw className="h-3.5 w-3.5" />
                           Rekam Ulang
@@ -827,13 +921,18 @@ export default function MentorSessionPage() {
                     </div>
 
                     {audioPreviewUrl && (
-                      <audio controls src={audioPreviewUrl} className="h-9 w-full" />
+                      <div className="rounded-xl border border-stone-200 bg-white p-2.5">
+                        <p className="mb-1 text-[11px] font-semibold text-stone-500">
+                          Pratinjau Rekaman Anda
+                        </p>
+                        <audio controls src={audioPreviewUrl} className="h-10 w-full" />
+                      </div>
                     )}
                   </div>
                 ) : (
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">
-                      Catatan Laporan Mentoring (Bahasa Indonesia)
+                    <label className="mb-1.5 block text-xs font-semibold text-stone-700">
+                      Catatan Laporan Mentoring
                     </label>
                     <textarea
                       rows={4}
@@ -848,8 +947,8 @@ export default function MentorSessionPage() {
                           updatedAt: Date.now(),
                         });
                       }}
-                      placeholder="Contoh: Alhamdulillah hari ini Farhan dan Zayd hadir, Farhan sangat paham materi shalat awal waktu, sedangkan Rayyan izin acara keluarga..."
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      placeholder="Contoh: Alhamdulillah hari ini semua hadir kecuali Farhan. Pemahaman kelompok sangat baik, hanya Bintang yang perlu pendampingan khusus materi adab..."
+                      className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm text-stone-900 outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-100"
                     />
                   </div>
                 )}
@@ -857,15 +956,15 @@ export default function MentorSessionPage() {
                 <button
                   type="button"
                   onClick={handleSubmitNlp}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-800"
+                  className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-800 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-900"
                 >
                   <Send className="h-4 w-4" />
-                  Proses Laporan ke Antrean NLP (202 Accepted)
+                  Rangkum Laporan per Siswa
                 </button>
               </div>
             </section>
 
-            {/* Split-Screen NLP Verifier */}
+            {/* Panel Cek Ringkasan Laporan per Siswa */}
             <SplitScreenNlpVerifier
               roster={sessionData?.group.students ?? []}
               audioFileUrl={remoteAudioUrl}

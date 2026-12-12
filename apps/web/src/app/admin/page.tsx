@@ -1,49 +1,36 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  ArrowRight,
   BarChart3,
   BookPlus,
   CalendarCheck2,
   Download,
+  ExternalLink,
   FileText,
   Loader2,
-  LogOut,
   Printer,
-  Trees,
   Users,
 } from "lucide-react";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
 import {
   AcademicWeek,
   AttendanceRecord,
   MentoringGroup,
   WeeklyMaterial,
-  createAdminMaterial,
   downloadPdfBlob,
   fetchAdminAttendance,
   fetchAdminGroups,
   fetchAdminMaterials,
   fetchWeeks,
+  resolveStorageUrl,
+  uploadAdminMaterial,
 } from "@/lib/api";
+import { AdminHeader } from "@/components/AdminHeader";
 import { useAuth } from "@/lib/auth";
-
-const BI_PREVIEW_DATA = [
-  { pekan: "Pekan 1", yaumiyah: 84, pemahaman: 80 },
-  { pekan: "Pekan 2", yaumiyah: 88, pemahaman: 86 },
-  { pekan: "Pekan 3", yaumiyah: 79, pemahaman: 82 },
-  { pekan: "Pekan 4 (Prediksi GRU)", yaumiyah: 86, pemahaman: 88 },
-];
+import { getJobStatusBadgeClass, getJobStatusLabel } from "@/lib/uiLabels";
 
 export default function AdminDashboardPage() {
   const { user, isLoading, logout } = useAuth();
@@ -55,15 +42,18 @@ export default function AdminDashboardPage() {
   const [groups, setGroups] = useState<MentoringGroup[]>([]);
   const [loadingData, setLoadingData] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  // Material upload form
+  // Form materi pekanan
   const [selectedWeekId, setSelectedWeekId] = useState("");
   const [gradeLevel, setGradeLevel] = useState("SD-5");
   const [title, setTitle] = useState("");
   const [keyObjectives, setKeyObjectives] = useState("");
+  const [materialPdfFile, setMaterialPdfFile] = useState<File | null>(null);
+  const materialFileInputRef = useRef<HTMLInputElement | null>(null);
   const [savingMaterial, setSavingMaterial] = useState(false);
 
-  // PDF export controls
+  // Unduh PDF lembar amalan
   const [pdfGroupId, setPdfGroupId] = useState("");
   const [pdfWeekId, setPdfWeekId] = useState("");
   const [downloadingPdf, setDownloadingPdf] = useState<string | null>(null);
@@ -100,7 +90,7 @@ export default function AdminDashboardPage() {
           setPdfGroupId(gRes[0].id);
         }
       } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : "Gagal memuat data admin");
+        setErrorMsg(err instanceof Error ? err.message : "Gagal memuat data pengelolaan sekolah");
       } finally {
         setLoadingData(false);
       }
@@ -113,16 +103,27 @@ export default function AdminDashboardPage() {
     if (!selectedWeekId) return;
     setSavingMaterial(true);
     setErrorMsg(null);
+    setSuccessMsg(null);
     try {
-      const created = await createAdminMaterial({
+      const created = await uploadAdminMaterial({
         week_id: selectedWeekId,
         grade_level: gradeLevel,
         title,
         key_objectives: keyObjectives,
+        file: materialPdfFile,
       });
       setMaterials((prev) => [...prev, created]);
       setTitle("");
       setKeyObjectives("");
+      setMaterialPdfFile(null);
+      if (materialFileInputRef.current) {
+        materialFileInputRef.current.value = "";
+      }
+      setSuccessMsg(
+        created.file_url
+          ? "Materi pekanan beserta lampiran PDF berhasil disimpan dan siap dibaca mentor."
+          : "Materi pekanan berhasil ditambahkan dan siap dibaca oleh mentor.",
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Gagal menyimpan materi");
     } finally {
@@ -135,13 +136,14 @@ export default function AdminDashboardPage() {
     const grp = groups.find((g) => g.id === pdfGroupId);
     const wk = weeks.find((w) => w.id === pdfWeekId);
     setDownloadingPdf("bulk");
+    setErrorMsg(null);
     try {
       await downloadPdfBlob(
         `/api/v1/templates/yaumiyah/group/${pdfGroupId}/${pdfWeekId}/pdf`,
-        `yaumiyah_${grp?.grade_level ?? "kelompok"}_pekan_${wk?.week_number ?? 1}.pdf`,
+        `lembar_amalan_${grp?.grade_level ?? "kelompok"}_pekan_${wk?.week_number ?? 1}.pdf`,
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Gagal mengunduh PDF kelompok");
+      setErrorMsg(err instanceof Error ? err.message : "Gagal mengunduh berkas PDF kelompok");
     } finally {
       setDownloadingPdf(null);
     }
@@ -151,13 +153,14 @@ export default function AdminDashboardPage() {
     if (!pdfWeekId) return;
     const wk = weeks.find((w) => w.id === pdfWeekId);
     setDownloadingPdf(studentId);
+    setErrorMsg(null);
     try {
       await downloadPdfBlob(
         `/api/v1/templates/yaumiyah/${studentId}/${pdfWeekId}/pdf`,
-        `yaumiyah_${nis}_pekan_${wk?.week_number ?? 1}.pdf`,
+        `lembar_amalan_${nis}_pekan_${wk?.week_number ?? 1}.pdf`,
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Gagal mengunduh PDF siswa");
+      setErrorMsg(err instanceof Error ? err.message : "Gagal mengunduh berkas PDF siswa");
     } finally {
       setDownloadingPdf(null);
     }
@@ -165,8 +168,11 @@ export default function AdminDashboardPage() {
 
   if (isLoading || loadingData) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50">
-        <Loader2 className="h-6 w-6 animate-spin text-emerald-700" />
+      <div className="flex min-h-screen items-center justify-center bg-[#FAF8F5]">
+        <div className="flex items-center gap-3 rounded-2xl border border-stone-200 bg-white px-5 py-3.5 shadow-sm">
+          <Loader2 className="h-5 w-5 animate-spin text-emerald-700" />
+          <span className="text-sm font-medium text-stone-700">Memuat halaman pengelolaan...</span>
+        </div>
       </div>
     );
   }
@@ -174,89 +180,95 @@ export default function AdminDashboardPage() {
   const selectedPdfGroup = groups.find((g) => g.id === pdfGroupId);
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3.5 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-700 text-white">
-              <Trees className="h-5 w-5" />
-            </div>
-            <div>
-              <h1 className="text-base font-bold text-slate-900">Dashboard Admin Sekolah</h1>
-              <p className="text-xs text-slate-500">
-                {user?.full_name} • Sekolah Alam Purwakarta
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <Link
-              href="/admin/analytics"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
-            >
-              <BarChart3 className="h-3.5 w-3.5" />
-              Dashboard BI &amp; Prediksi GRU
-            </Link>
-            {weeks[0] && (
-              <Link
-                href={`/mentor/sesi/${weeks[0].id}`}
-                className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              >
-                Pratinjau UI Mentor
-              </Link>
-            )}
-            <button
-              onClick={logout}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-red-50 hover:text-red-700"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              Keluar
-            </button>
-          </div>
-        </div>
-      </header>
+    <div className="min-h-screen bg-[#FAF8F5] pb-14">
+      <AdminHeader userName={user?.full_name} onLogout={logout} />
 
-      <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
+      <main className="mx-auto max-w-6xl space-y-6 px-4 pt-6 sm:px-6">
+        {successMsg && (
+          <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
+            {successMsg}
+          </div>
+        )}
         {errorMsg && (
-          <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800">
             {errorMsg}
           </div>
         )}
 
-        {/* Section 1: Cetak Massal PDF Amalan Yaumiyah */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
-            <div className="flex items-center gap-2.5">
-              <Printer className="h-5 w-5 text-emerald-700" />
+        {/* Pintasan ke Laporan Perkembangan & Pratinjau Mentor */}
+        <section className="flex flex-col gap-4 rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3.5">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-800">
+              <BarChart3 className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-stone-900">
+                Pantau Perkembangan Ibadah &amp; Pemahaman Siswa
+              </h2>
+              <p className="mt-0.5 text-xs text-stone-600">
+                Lihat peta keseimbangan pemahaman-praktik, daftar siswa prioritas pendampingan, dan perkiraan pekan depan.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {weeks[0] && (
+              <Link
+                href={`/mentor/sesi/${weeks[0].id}`}
+                className="rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-xs font-semibold text-stone-700 transition hover:bg-stone-100"
+              >
+                Pratinjau Halaman Mentor
+              </Link>
+            )}
+            <Link
+              href="/admin/analytics"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-800 px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-900"
+            >
+              Buka Laporan &amp; Perkembangan
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+        </section>
+
+        {/* Bagian 1: Cetak Lembar Amalan Harian Siswa */}
+        <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-col gap-4 border-b border-stone-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-stone-100 text-emerald-800">
+                <Printer className="h-5 w-5" />
+              </div>
               <div>
-                <h2 className="text-base font-bold text-slate-900">
-                  Cetak Lembar Mutaba&apos;ah Yaumiyah (OMR + ArUco + QR)
+                <h2 className="text-base font-bold text-stone-900">
+                  Cetak Lembar Amalan Harian Siswa
                 </h2>
-                <p className="text-xs text-slate-500">
-                  Koordinat grid 10x7 dan 4 ArUco Marker membaca langsung dari shared/omr_layout_v1.json.
+                <p className="mt-0.5 text-xs text-stone-500">
+                  Unduh lembar mutaba&apos;ah yaumiyah siap cetak untuk dibagikan kepada siswa di setiap kelompok.
                 </p>
               </div>
             </div>
             <button
               onClick={handleBulkPdfDownload}
               disabled={downloadingPdf === "bulk" || !pdfGroupId || !pdfWeekId}
-              className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-800 disabled:opacity-60"
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-800 px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-900 disabled:opacity-60"
             >
               {downloadingPdf === "bulk" ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <Download className="h-4 w-4" />
               )}
-              Unduh PDF Massal Kelompok
+              Unduh Lembar Amalan (PDF)
             </button>
           </div>
 
           <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Pilih Kelompok</label>
+              <label className="mb-1.5 block text-xs font-semibold text-stone-700">
+                Pilih Kelompok
+              </label>
               <select
                 value={pdfGroupId}
                 onChange={(e) => setPdfGroupId(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800"
+                className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm text-stone-800 outline-none focus:border-emerald-700"
               >
                 {groups.map((g) => (
                   <option key={g.id} value={g.id}>
@@ -266,11 +278,13 @@ export default function AdminDashboardPage() {
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Pilih Pekan Akademik</label>
+              <label className="mb-1.5 block text-xs font-semibold text-stone-700">
+                Pilih Pekan Mentoring
+              </label>
               <select
                 value={pdfWeekId}
                 onChange={(e) => setPdfWeekId(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800"
+                className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm text-stone-800 outline-none focus:border-emerald-700"
               >
                 {weeks.map((w) => (
                   <option key={w.id} value={w.id}>
@@ -283,9 +297,9 @@ export default function AdminDashboardPage() {
 
           {selectedPdfGroup && (
             <div className="mt-4">
-              <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-600">
-                <Users className="h-3.5 w-3.5" />
-                Unduh Satuan per Siswa ({selectedPdfGroup.students.length} siswa):
+              <p className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold text-stone-600">
+                <Users className="h-3.5 w-3.5 text-emerald-700" />
+                Atau unduh satuan per siswa ({selectedPdfGroup.students.length} siswa):
               </p>
               <div className="flex flex-wrap gap-2">
                 {selectedPdfGroup.students.map((s) => (
@@ -293,7 +307,7 @@ export default function AdminDashboardPage() {
                     key={s.id}
                     onClick={() => handleStudentPdfDownload(s.id, s.nis)}
                     disabled={downloadingPdf === s.id}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:border-emerald-300 hover:bg-emerald-50"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs font-medium text-stone-700 transition hover:border-emerald-300 hover:bg-emerald-50"
                   >
                     {downloadingPdf === s.id ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-700" />
@@ -308,21 +322,23 @@ export default function AdminDashboardPage() {
           )}
         </section>
 
-        {/* Section 2: Materi Pekanan & Absensi Mentor */}
+        {/* Bagian 2: Materi Pekanan & Rekap Kehadiran Mentor */}
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="mb-4 flex items-center gap-2">
+          <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+            <div className="mb-4 flex items-center gap-2.5">
               <BookPlus className="h-5 w-5 text-emerald-700" />
-              <h2 className="text-base font-bold text-slate-900">Unggah Materi Mentoring Pekanan</h2>
+              <h2 className="text-base font-bold text-stone-900">
+                Atur Materi Mentoring Pekanan
+              </h2>
             </div>
-            <form onSubmit={handleCreateMaterial} className="space-y-3">
+            <form onSubmit={handleCreateMaterial} className="space-y-3.5">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Pekan</label>
+                  <label className="mb-1.5 block text-xs font-semibold text-stone-700">Pekan</label>
                   <select
                     value={selectedWeekId}
                     onChange={(e) => setSelectedWeekId(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-800"
+                    className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-xs font-medium text-stone-800 outline-none focus:border-emerald-700"
                   >
                     {weeks.map((w) => (
                       <option key={w.id} value={w.id}>
@@ -332,11 +348,13 @@ export default function AdminDashboardPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Jenjang</label>
+                  <label className="mb-1.5 block text-xs font-semibold text-stone-700">
+                    Jenjang
+                  </label>
                   <select
                     value={gradeLevel}
                     onChange={(e) => setGradeLevel(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-800"
+                    className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-xs font-medium text-stone-800 outline-none focus:border-emerald-700"
                   >
                     <option value="SD-5">SD-5</option>
                     <option value="SMP-7">SMP-7</option>
@@ -344,104 +362,156 @@ export default function AdminDashboardPage() {
                 </div>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Judul Materi</label>
+                <label className="mb-1.5 block text-xs font-semibold text-stone-700">
+                  Judul Materi
+                </label>
                 <input
                   type="text"
                   required
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="Contoh: Adab Berteman & Menjaga Lisan"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="w-full rounded-xl border border-stone-200 px-3.5 py-2.5 text-sm text-stone-900 outline-none focus:border-emerald-700"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Target Capaian Kunci (untuk Evaluasi NLP)
+                <label className="mb-1.5 block text-xs font-semibold text-stone-700">
+                  Target Pemahaman &amp; Sikap Siswa
                 </label>
                 <textarea
                   rows={2}
                   required
                   value={keyObjectives}
                   onChange={(e) => setKeyObjectives(e.target.value)}
-                  placeholder="Siswa mampu menyebutkan contoh ucapan yang baik dan mempraktikkannya di kelas."
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  placeholder="Siswa mampu menyebutkan contoh ucapan yang baik dan mempraktikkannya bersama teman."
+                  className="w-full rounded-xl border border-stone-200 px-3.5 py-2.5 text-sm text-stone-900 outline-none focus:border-emerald-700"
                 />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-stone-700">
+                  Lampiran Materi (PDF, opsional — maks. 15 MB)
+                </label>
+                <input
+                  ref={materialFileInputRef}
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  onChange={(e) => setMaterialPdfFile(e.target.files?.[0] ?? null)}
+                  className="block w-full rounded-xl border border-dashed border-stone-300 bg-stone-50 p-2.5 text-xs text-stone-600 file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-800 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-emerald-900"
+                />
+                {materialPdfFile && (
+                  <p className="mt-1 text-[11px] font-medium text-emerald-800">
+                    Berkas dipilih: {materialPdfFile.name}
+                  </p>
+                )}
               </div>
               <button
                 type="submit"
                 disabled={savingMaterial}
-                className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-800 px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-900 disabled:opacity-60"
               >
                 {savingMaterial && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 Simpan Materi Pekanan
               </button>
             </form>
 
-            <div className="mt-5 space-y-2 border-t border-slate-100 pt-4">
-              <p className="text-xs font-semibold text-slate-600">Daftar Kurikulum Terdaftar ({materials.length})</p>
+            <div className="mt-5 space-y-2 border-t border-stone-100 pt-4">
+              <p className="text-xs font-semibold text-stone-600">
+                Daftar Materi Terdaftar ({materials.length})
+              </p>
               <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
                 {materials.map((mat) => (
-                  <div key={mat.id} className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+                  <div
+                    key={mat.id}
+                    className="rounded-xl border border-stone-200 bg-stone-50/60 p-3"
+                  >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-slate-900">{mat.title}</span>
-                      <span className="rounded bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                      <span className="text-xs font-bold text-stone-900">{mat.title}</span>
+                      <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-800">
                         Pekan {mat.week_number ?? "-"} • {mat.grade_level}
                       </span>
                     </div>
-                    <p className="mt-1 text-xs text-slate-600">{mat.key_objectives}</p>
+                    <p className="mt-1 text-xs leading-relaxed text-stone-600">
+                      {mat.key_objectives}
+                    </p>
+                    {mat.file_url && (
+                      <div className="mt-2">
+                        <a
+                          href={resolveStorageUrl(mat.file_url) ?? "#"}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 transition hover:bg-emerald-50"
+                        >
+                          <FileText className="h-3.5 w-3.5" />
+                          Lihat Lampiran PDF
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
             </div>
           </section>
 
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="mb-4 flex items-center gap-2">
+          <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+            <div className="mb-4 flex items-center gap-2.5">
               <CalendarCheck2 className="h-5 w-5 text-emerald-700" />
-              <h2 className="text-base font-bold text-slate-900">Rekap Absensi Mentor & Status Sesi</h2>
+              <h2 className="text-base font-bold text-stone-900">
+                Rekap Kehadiran Mentor &amp; Status Laporan
+              </h2>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-slate-200 text-slate-500">
-                    <th className="py-2 pr-2">Pekan</th>
-                    <th className="py-2 pr-2">Mentor</th>
-                    <th className="py-2 pr-2">Kelompok</th>
-                    <th className="py-2 pr-2">Kehadiran</th>
-                    <th className="py-2">Laporan AI</th>
+                  <tr className="border-b border-stone-200 text-stone-500">
+                    <th className="py-2.5 pr-2 font-semibold">Pekan</th>
+                    <th className="py-2.5 pr-2 font-semibold">Mentor</th>
+                    <th className="py-2.5 pr-2 font-semibold">Kelompok</th>
+                    <th className="py-2.5 pr-2 font-semibold">Kehadiran</th>
+                    <th className="py-2.5 font-semibold">Status Laporan</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-stone-100">
                   {attendance.map((row) => (
-                    <tr key={row.session_id}>
-                      <td className="py-2.5 pr-2 font-semibold text-slate-800">P{row.week_number}</td>
-                      <td className="py-2.5 pr-2 text-slate-700">{row.mentor_name}</td>
-                      <td className="py-2.5 pr-2 text-slate-600">
-                        <div>{row.group_name}</div>
-                        <div className="text-[11px] text-slate-400">{row.location_note || "-"}</div>
+                    <tr key={row.session_id} className="hover:bg-stone-50/50">
+                      <td className="py-3 pr-2 font-semibold text-stone-800">
+                        Pekan {row.week_number}
                       </td>
-                      <td className="py-2.5 pr-2">
+                      <td className="py-3 pr-2 text-stone-700">{row.mentor_name}</td>
+                      <td className="py-3 pr-2 text-stone-600">
+                        <div className="font-medium text-stone-800">{row.group_name}</div>
+                        <div className="text-[11px] text-stone-400">{row.location_note || "-"}</div>
+                      </td>
+                      <td className="py-3 pr-2">
                         <span
-                          className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                             row.mentor_present
                               ? "bg-emerald-100 text-emerald-800"
-                              : "bg-red-100 text-red-700"
+                              : "bg-rose-100 text-rose-700"
                           }`}
                         >
-                          {row.mentor_present ? "Hadir" : "Absen"}
+                          {row.mentor_present ? "Hadir" : "Berhalangan"}
                         </span>
                       </td>
-                      <td className="py-2.5">
-                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
-                          {row.report_status}
+                      <td className="py-3">
+                        <span
+                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                            row.report_status === "not_submitted"
+                              ? "border-stone-200 bg-stone-100 text-stone-600"
+                              : getJobStatusBadgeClass(row.report_status)
+                          }`}
+                        >
+                          {row.report_status === "not_submitted"
+                            ? "Belum dikirim"
+                            : getJobStatusLabel(row.report_status)}
                         </span>
                       </td>
                     </tr>
                   ))}
                   {attendance.length === 0 && (
                     <tr>
-                      <td colSpan={5} className="py-6 text-center text-slate-400">
-                        Belum ada catatan absensi sesi mentor.
+                      <td colSpan={5} className="py-8 text-center text-stone-400">
+                        Belum ada catatan kehadiran sesi mentor.
                       </td>
                     </tr>
                   )}
@@ -450,38 +520,6 @@ export default function AdminDashboardPage() {
             </div>
           </section>
         </div>
-
-        {/* Section 3: Dashboard BI Preview */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="mb-4 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <BarChart3 className="h-5 w-5 text-emerald-700" />
-              <div>
-                <h2 className="text-base font-bold text-slate-900">
-                  Pratinjau Dashboard Business Intelligence (Kimball Star Schema & GRU Forecast)
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Integrasi penuh dengan dw.fact_weekly_mentoring dan prediksi risiko GRU aktif pada Fase 4.
-                </p>
-              </div>
-            </div>
-            <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
-              Placeholder Fase 1
-            </span>
-          </div>
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={BI_PREVIEW_DATA}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                <XAxis dataKey="pekan" tick={{ fontSize: 12 }} />
-                <YAxis domain={[0, 100]} tick={{ fontSize: 12 }} />
-                <Tooltip />
-                <Bar dataKey="yaumiyah" name="Capaian Yaumiyah (%)" fill="#047857" radius={[6, 6, 0, 0]} />
-                <Bar dataKey="pemahaman" name="Skor Pemahaman (%)" fill="#0ea5e9" radius={[6, 6, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </section>
       </main>
     </div>
   );

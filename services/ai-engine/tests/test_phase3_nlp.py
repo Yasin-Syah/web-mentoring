@@ -201,3 +201,85 @@ def test_api_async_nlp_job_and_verify_progress(client: TestClient) -> None:
             )
         ).all()
         assert len(verified_rows) == 5
+
+
+def test_collective_statement_with_kecuali_exceptions() -> None:
+    from app.pipelines.nlp_report.schemas import RosterStudentContext
+
+    roster = [
+        RosterStudentContext(student_id="s-1", full_name="Muhammad Farhan Pratama", aliases=["Farhan", "Aan"]),
+        RosterStudentContext(student_id="s-2", full_name="Zayd Abdurrahman", aliases=["Zayd", "Zaid"]),
+        RosterStudentContext(student_id="s-3", full_name="Rayyan Al-Fatih", aliases=["Rayyan", "Yan"]),
+        RosterStudentContext(student_id="s-4", full_name="Bintang Ramadhan", aliases=["Bintang", "Bin"]),
+        RosterStudentContext(student_id="s-5", full_name="Daffa Hakim Nugroho", aliases=["Daffa", "Daf"]),
+    ]
+    transcript = (
+        "Mentoring hari ini semuanya hadir, hadir kecuali Muhammad Farhan Pratama. "
+        "Halapun untuk pemahamannya, semuanya sangat baik kecuali Zayd Abdurrahman "
+        "untuk kelasnya berjalan secara positif keseluruhannya."
+    )
+
+    raw_res, _ = extract_session_progress(
+        transcript=transcript,
+        roster=roster,
+        material_title="Adab Menjaga Shalat Lima Waktu",
+        material_objectives="Membiasakan shalat di awal waktu.",
+        provider="local_heuristic",
+    )
+    final_res = postprocess_extraction(raw_res, roster=roster, transcript=transcript)
+    by_sid = {s.student_id: s for s in final_res.students}
+
+    assert by_sid["s-1"].attendance.value == "alpa"
+    assert by_sid["s-1"].comprehension_score is None
+    assert by_sid["s-1"].sentiment.value == "butuh_perhatian"
+
+    assert by_sid["s-2"].attendance.value == "hadir"
+    assert by_sid["s-2"].comprehension_score == 2
+    assert by_sid["s-2"].sentiment.value == "butuh_perhatian"
+
+    for sid in ("s-3", "s-4", "s-5"):
+        assert by_sid[sid].attendance.value == "hadir"
+        assert by_sid[sid].comprehension_score >= 4
+        assert by_sid[sid].sentiment.value == "positif"
+        assert by_sid[sid].mentioned_in_report is True
+
+
+def test_collective_terkecuali_and_seluruh_siswa_variants() -> None:
+    from app.pipelines.nlp_report.schemas import RosterStudentContext
+
+    roster = [
+        RosterStudentContext(student_id="s-1", full_name="Muhammad Farhan Pratama", aliases=["Farhan", "Aan"]),
+        RosterStudentContext(student_id="s-2", full_name="Zayd Abdurrahman", aliases=["Zayd", "Zaid"]),
+        RosterStudentContext(student_id="s-3", full_name="Rayyan Al-Fatih", aliases=["Rayyan", "Yan"]),
+        RosterStudentContext(student_id="s-4", full_name="Bintang Ramadhan", aliases=["Bintang", "Bin"]),
+        RosterStudentContext(student_id="s-5", full_name="Daffa Hakim Nugroho", aliases=["Daffa", "Daf"]),
+    ]
+    transcript = (
+        "Hari ini seluruh siswa hadir, terkecuali Muhammad Farhan Pratama. "
+        "Sejauh ini pemahaman siap siswa sangat-sangat baik, kecuali Bintang Ramadhan. "
+        "Hari ini kula kelas berjalan dengan sangat positif."
+    )
+
+    raw_res, _ = extract_session_progress(
+        transcript=transcript,
+        roster=roster,
+        material_title="Adab Berteman",
+        material_objectives="Menghormati guru dan teman.",
+        provider="local_heuristic",
+    )
+    final_res = postprocess_extraction(raw_res, roster=roster, transcript=transcript)
+    by_sid = {s.student_id: s for s in final_res.students}
+
+    assert by_sid["s-1"].attendance.value == "alpa"
+    assert by_sid["s-1"].comprehension_score is None
+    assert by_sid["s-1"].sentiment.value == "butuh_perhatian"
+
+    assert by_sid["s-4"].attendance.value == "hadir"
+    assert by_sid["s-4"].comprehension_score == 2
+    assert by_sid["s-4"].sentiment.value == "butuh_perhatian"
+
+    for sid in ("s-2", "s-3", "s-5"):
+        assert by_sid[sid].attendance.value == "hadir"
+        assert by_sid[sid].comprehension_score == 5
+        assert by_sid[sid].sentiment.value == "positif"
+        assert by_sid[sid].mentioned_in_report is True

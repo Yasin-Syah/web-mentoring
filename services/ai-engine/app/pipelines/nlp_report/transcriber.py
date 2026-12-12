@@ -129,8 +129,8 @@ def _transcribe_with_gemini(
     }
 
     candidates = [model_name]
-    if model_name != "gemini-2.0-flash":
-        candidates.append("gemini-2.0-flash")
+    if model_name != "gemini-2.5-flash-lite":
+        candidates.append("gemini-2.5-flash-lite")
 
     last_exc: Exception | None = None
     data: dict[str, Any] = {}

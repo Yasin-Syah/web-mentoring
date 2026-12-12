@@ -129,21 +129,39 @@ def _parse_json_payload(raw_text: str) -> dict[str, Any]:
     return json.loads(cleaned)
 
 
-def _call_gemini(system_prompt: str, user_prompt: str, api_key: str) -> dict[str, Any]:
-    url = (
-        "https://generativelanguage.googleapis.com/v1beta/models/"
-        f"gemini-2.0-flash:generateContent?key={api_key}"
-    )
+def _call_gemini(
+    system_prompt: str,
+    user_prompt: str,
+    api_key: str,
+    model_name: str = "gemini-2.5-flash",
+) -> dict[str, Any]:
     body = {
         "system_instruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
         "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"},
     }
-    resp = httpx.post(url, json=body, timeout=45.0)
-    resp.raise_for_status()
-    data = resp.json()
-    text = data["candidates"][0]["content"]["parts"][0]["text"]
-    return _parse_json_payload(text)
+    candidates = [model_name]
+    if "gemini-2.5-flash-lite" not in candidates:
+        candidates.append("gemini-2.5-flash-lite")
+
+    last_exc: Exception | None = None
+    for candidate in candidates:
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{candidate}:generateContent?key={api_key}"
+        )
+        resp = httpx.post(url, json=body, timeout=45.0)
+        if resp.status_code == 404 and candidate != candidates[-1]:
+            last_exc = httpx.HTTPStatusError("404 Not Found", request=resp.request, response=resp)
+            continue
+        resp.raise_for_status()
+        data = resp.json()
+        text = data["candidates"][0]["content"]["parts"][0]["text"]
+        return _parse_json_payload(text)
+
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError("Tidak ada model Gemini yang tersedia")
 
 
 def _call_openai(system_prompt: str, user_prompt: str, api_key: str) -> dict[str, Any]:
@@ -504,7 +522,12 @@ def extract_session_progress(
 
     if chosen_provider == "gemini" and settings.GEMINI_API_KEY:
         try:
-            payload = _call_gemini(system_prompt, user_prompt, settings.GEMINI_API_KEY)
+            payload = _call_gemini(
+                system_prompt,
+                user_prompt,
+                settings.GEMINI_API_KEY,
+                model_name=settings.GEMINI_ASR_MODEL,
+            )
             return SessionExtractionResult.model_validate(payload), "gemini"
         except Exception:
             pass

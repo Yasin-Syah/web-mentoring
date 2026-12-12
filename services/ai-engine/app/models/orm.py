@@ -6,6 +6,7 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
+    Enum,
     Float,
     ForeignKey,
     Integer,
@@ -28,6 +29,22 @@ class Base(DeclarativeBase):
 JSONVariant = JSONB().with_variant(JSON(), "sqlite")
 TextArrayVariant = ARRAY(Text()).with_variant(JSON(), "sqlite")
 
+UserRoleEnum = Enum(
+    "admin_sekolah", "mentor", "wali_siswa", name="user_role", create_type=False
+).with_variant(String(30), "sqlite")
+JobStatusEnum = Enum(
+    "queued", "processing", "needs_review", "verified", "failed", name="job_status", create_type=False
+).with_variant(String(30), "sqlite")
+CellStatusEnum = Enum(
+    "done", "missed", "ambiguous", name="cell_status", create_type=False
+).with_variant(String(20), "sqlite")
+AttendanceEnum = Enum(
+    "hadir", "izin", "sakit", "alpa", name="attendance_type", create_type=False
+).with_variant(String(20), "sqlite")
+SentimentEnum = Enum(
+    "positif", "netral", "butuh_perhatian", name="sentiment_type", create_type=False
+).with_variant(String(30), "sqlite")
+
 
 class User(Base):
     __tablename__ = "users"
@@ -36,7 +53,7 @@ class User(Base):
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
     email: Mapped[str] = mapped_column(String(150), unique=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
-    role: Mapped[str] = mapped_column(String(30), nullable=False)
+    role: Mapped[str] = mapped_column(UserRoleEnum, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -114,7 +131,7 @@ class MentoringSession(Base):
     raw_report_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     audio_file_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     transcript_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    report_status: Mapped[str] = mapped_column(String(30), default="queued")
+    report_status: Mapped[str] = mapped_column(JobStatusEnum, default="queued")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -138,7 +155,7 @@ class YaumiyahSubmission(Base):
     uploaded_by: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False)
     image_url: Mapped[str] = mapped_column(Text, nullable=False)
     warped_image_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    status: Mapped[str] = mapped_column(String(30), default="queued")
+    status: Mapped[str] = mapped_column(JobStatusEnum, default="queued")
     raw_ai_payload: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONVariant, nullable=True)
     verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -154,9 +171,9 @@ class YaumiyahDetail(Base):
     )
     item_id: Mapped[int] = mapped_column(Integer, ForeignKey("yaumiyah_items.id"), nullable=False)
     day_of_week: Mapped[int] = mapped_column(SmallInteger, nullable=False)
-    ai_status: Mapped[str] = mapped_column(String(20), nullable=False)
+    ai_status: Mapped[str] = mapped_column(CellStatusEnum, nullable=False)
     ai_confidence: Mapped[float] = mapped_column(Float, nullable=False)
-    final_status: Mapped[str] = mapped_column(String(20), nullable=False)
+    final_status: Mapped[str] = mapped_column(CellStatusEnum, nullable=False)
 
 
 class StudentWeeklyProgress(Base):
@@ -169,12 +186,12 @@ class StudentWeeklyProgress(Base):
     )
     student_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("students.id"), nullable=False)
     week_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("academic_weeks.id"), nullable=False)
-    attendance: Mapped[str] = mapped_column(String(20), default="hadir")
+    attendance: Mapped[str] = mapped_column(AttendanceEnum, default="hadir")
     comprehension_score: Mapped[Optional[int]] = mapped_column(SmallInteger, nullable=True)
     attitude_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    sentiment: Mapped[str] = mapped_column(String(30), default="netral")
+    sentiment: Mapped[str] = mapped_column(SentimentEnum, default="netral")
     ambiguous_entity: Mapped[bool] = mapped_column(Boolean, default=False)
-    status: Mapped[str] = mapped_column(String(30), default="needs_review")
+    status: Mapped[str] = mapped_column(JobStatusEnum, default="needs_review")
     verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
@@ -184,7 +201,7 @@ class AiJob(Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     job_type: Mapped[str] = mapped_column(String(30), nullable=False)
     reference_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
-    status: Mapped[str] = mapped_column(String(30), default="queued")
+    status: Mapped[str] = mapped_column(JobStatusEnum, default="queued")
     payload: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONVariant, nullable=True)
     result: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONVariant, nullable=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

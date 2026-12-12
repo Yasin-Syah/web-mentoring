@@ -24,6 +24,12 @@ def _default_storage_dir() -> Path:
     return service_root / "storage"
 
 
+def _default_database_url() -> str:
+    if os.environ.get("VERCEL"):
+        return "sqlite:////tmp/dev_mentoring.db"
+    return "sqlite:///./dev_mentoring.db"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -32,7 +38,7 @@ class Settings(BaseSettings):
     )
 
     APP_NAME: str = "Sekolah Alam Purwakarta - Mentoring AI Engine"
-    DATABASE_URL: str = "sqlite:///./dev_mentoring.db"
+    DATABASE_URL: str = _default_database_url()
     JWT_SECRET_KEY: str = "change-me-in-production-super-secret-key"
     JWT_ALGORITHM: str = "HS256"
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 480

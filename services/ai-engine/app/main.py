@@ -45,9 +45,13 @@ def _recover_stale_jobs() -> None:
 async def lifespan(_: FastAPI):
     settings = get_settings()
     settings.storage_path  # ensure storage directories exist
-    if settings.DATABASE_URL.startswith("sqlite"):
-        init_dev_sqlite_db()
-    _recover_stale_jobs()
+    try:
+        if settings.DATABASE_URL.startswith("sqlite"):
+            init_dev_sqlite_db()
+        if not os.environ.get("VERCEL"):
+            _recover_stale_jobs()
+    except Exception as exc:
+        print(f"[startup] database initialization warning: {exc}")
     yield
 
 

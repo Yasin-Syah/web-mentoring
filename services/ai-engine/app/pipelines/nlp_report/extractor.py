@@ -26,6 +26,11 @@ _POSITIVE_CUES = (
     "sangat baik",
     "sangat positif",
     "cukup paham",
+    "sudah paham",
+    "siswa paham",
+    "semua paham",
+    "berjalan dengan baik",
+    "berjalan baik",
     "sangat aktif",
     "aktif",
     "antusias",
@@ -47,6 +52,11 @@ _POSITIVE_CUES = (
 _NEGATIVE_CUES = (
     "kurang fokus",
     "tidak fokus",
+    "kurang baik",
+    "tidak baik",
+    "kurang sopan",
+    "kurang santun",
+    "kurang kondusif",
     "ngobrol",
     "mengobrol",
     "bercanda",
@@ -55,6 +65,8 @@ _NEGATIVE_CUES = (
     "kesulitan",
     "belum paham",
     "kurang paham",
+    "tidak paham",
+    "belum memahami",
     "susah",
     "perlu perhatian",
     "butuh perhatian",
@@ -98,8 +110,24 @@ def _build_extraction_prompts(
         "2. Jika satu panggilan cocok dengan lebih dari satu siswa tanpa kejelasan, "
         "set student_id=null, ambiguous_entity=true, dan isi candidate_student_ids.\n"
         "3. Jika siswa izin/sakit/alpa, comprehension_score wajib null.\n"
-        "4. Jangan mengarang skor untuk siswa yang tidak disebut (biarkan post-processor menangani).\n"
-        "5. Isi evidence_quote dengan kutipan persis dari transkrip.\n"
+        "4. PERNYATAAN KOLEKTIF / SELURUH KELOMPOK: Jika mentor menyebut pernyataan umum "
+        "untuk seluruh kelompok (misalnya 'semua hadir', 'seluruh siswa hadir kecuali X', "
+        "'semua siswa paham', 'semuanya sangat baik', 'mentoring berjalan dengan baik'), "
+        "terapkan status kehadiran, pemahaman, dan sentimen kolektif tersebut ke SELURUH siswa "
+        "dalam roster kecuali yang dikecualikan secara eksplisit ('kecuali', 'terkecuali', "
+        "'selain', 'akan tetapi', 'namun', 'hanya'). Untuk siswa yang tercakup pernyataan "
+        "kolektif, set mentioned_in_report=true, isi comprehension_score (4 untuk paham/baik, "
+        "5 untuk sangat paham/sangat baik), isi attitude_notes singkat yang positif/konstruktif, "
+        "dan isi evidence_quote dengan kalimat kolektif dari transkrip.\n"
+        "5. PENGECUALIAN PARSIAL: Jika suatu siswa hanya dikecualikan pada aspek tertentu "
+        "(misalnya 'semua siswa paham, akan tetapi sikap Zayd kurang baik'), tetap pertahankan "
+        "aspek umum yang tidak disangkal (misalnya tetap attendance='hadir' dan "
+        "comprehension_score=4), lalu ubah aspek yang dikecualikan (sentiment='butuh_perhatian' "
+        "dan attitude_notes sesuai catatan mentor).\n"
+        "6. Hanya biarkan siswa tidak disebut (atau mentioned_in_report=false, "
+        "comprehension_score=null) apabila transkrip sama sekali tidak memuat pernyataan "
+        "kolektif maupun menyebut namanya.\n"
+        "7. Isi evidence_quote dengan kutipan persis dari transkrip.\n"
         "Keluarkan HANYA objek JSON valid tanpa markdown."
     )
     user_prompt = (
@@ -248,7 +276,10 @@ def _infer_sentiment_and_score(text_lower: str, attendance: AttendanceType) -> t
         return SentimentType.NETRAL, None
 
     neg_hits = sum(1 for cue in _NEGATIVE_CUES if cue in text_lower)
-    pos_hits = sum(1 for cue in _POSITIVE_CUES if cue in text_lower)
+    pos_text = text_lower
+    for cue in _NEGATIVE_CUES:
+        pos_text = pos_text.replace(cue, " ")
+    pos_hits = sum(1 for cue in _POSITIVE_CUES if cue in pos_text)
 
     if neg_hits > pos_hits:
         score = 2 if neg_hits >= 2 or any(k in text_lower for k in ("belum paham", "kesulitan", "pasif")) else 3

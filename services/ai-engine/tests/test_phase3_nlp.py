@@ -283,3 +283,40 @@ def test_collective_terkecuali_and_seluruh_siswa_variants() -> None:
         assert by_sid[sid].comprehension_score == 5
         assert by_sid[sid].sentiment.value == "positif"
         assert by_sid[sid].mentioned_in_report is True
+
+
+def test_collective_comprehension_with_attitude_exception() -> None:
+    from app.pipelines.nlp_report.schemas import RosterStudentContext
+
+    roster = [
+        RosterStudentContext(student_id="s-1", full_name="Muhammad Farhan Pratama", aliases=["Farhan", "Aan"]),
+        RosterStudentContext(student_id="s-2", full_name="Zayd Abdurrahman", aliases=["Zayd", "Zaid"]),
+        RosterStudentContext(student_id="s-3", full_name="Rayyan Al-Fatih", aliases=["Rayyan", "Yan"]),
+        RosterStudentContext(student_id="s-4", full_name="Bintang Ramadhan", aliases=["Bintang", "Bin"]),
+        RosterStudentContext(student_id="s-5", full_name="Daffa Hakim Nugroho", aliases=["Daffa", "Daf"]),
+    ]
+    transcript = (
+        "Hari ini mentoring berjalan dengan baik. "
+        "Semua siswa paham dengan apa yang disampaikan. "
+        "Akan tetapi sikap dari Zayd Abdurrahman kurang baik."
+    )
+
+    raw_res, _ = extract_session_progress(
+        transcript=transcript,
+        roster=roster,
+        material_title="Adab Menjaga Shalat",
+        material_objectives="Membiasakan shalat dan adab.",
+        provider="local_heuristic",
+    )
+    final_res = postprocess_extraction(raw_res, roster=roster, transcript=transcript)
+    by_sid = {s.student_id: s for s in final_res.students}
+
+    assert by_sid["s-2"].attendance.value == "hadir"
+    assert by_sid["s-2"].sentiment.value == "butuh_perhatian"
+    assert by_sid["s-2"].mentioned_in_report is True
+
+    for sid in ("s-1", "s-3", "s-4", "s-5"):
+        assert by_sid[sid].attendance.value == "hadir"
+        assert (by_sid[sid].comprehension_score or 0) >= 4
+        assert by_sid[sid].sentiment.value == "positif"
+        assert by_sid[sid].mentioned_in_report is True

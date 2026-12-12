@@ -47,23 +47,35 @@ router = APIRouter(tags=["Async AI Jobs"])
 
 
 def _run_omr_pipeline_task(job_id: uuid.UUID, submission_id: uuid.UUID) -> None:
-    """Phase 2 CV OMR background task: runs ArUco warp -> QR -> LAB norm -> MobileNetV3-Small."""
+    """Phase 2 CV OMR background task: release DB connection during CV inference."""
     with SessionLocal() as db:
         job = db.scalar(select(AiJob).where(AiJob.id == job_id))
         submission = db.scalar(select(YaumiyahSubmission).where(YaumiyahSubmission.id == submission_id))
         if job is None or submission is None:
             return
 
+        image_url = submission.image_url
         job.status = "processing"
         job.started_at = datetime.now(timezone.utc)
         submission.status = "processing"
         db.commit()
 
-        try:
-            pipeline_out = run_omr_pipeline(submission.image_url)
-        except Exception as exc:
+    error_msg: str | None = None
+    pipeline_out: dict | None = None
+    try:
+        pipeline_out = run_omr_pipeline(image_url)
+    except Exception as exc:
+        error_msg = str(exc)
+
+    with SessionLocal() as db:
+        job = db.scalar(select(AiJob).where(AiJob.id == job_id))
+        submission = db.scalar(select(YaumiyahSubmission).where(YaumiyahSubmission.id == submission_id))
+        if job is None or submission is None:
+            return
+
+        if error_msg is not None or pipeline_out is None:
             job.status = "failed"
-            job.error_message = str(exc)
+            job.error_message = error_msg or "Pemrosesan OMR gagal"
             job.finished_at = datetime.now(timezone.utc)
             submission.status = "failed"
             db.commit()
@@ -118,32 +130,42 @@ def _run_omr_pipeline_task(job_id: uuid.UUID, submission_id: uuid.UUID) -> None:
 
 
 def _run_nlp_pipeline_task(job_id: uuid.UUID, session_id: uuid.UUID) -> None:
-    """Phase 3 NLP background task: (Audio/Text) -> Transcribe -> Extract -> Postprocess -> needs_review."""
+    """Phase 3 NLP background task: release DB connection before Gemini/ASR & LLM calls."""
     with SessionLocal() as db:
         job = db.scalar(select(AiJob).where(AiJob.id == job_id))
         session = db.scalar(select(MentoringSession).where(MentoringSession.id == session_id))
         if job is None or session is None:
             return
 
+        payload_data = job.payload or {}
+        audio_path = payload_data.get("audio_path")
+        raw_text = session.raw_report_text
+
         job.status = "processing"
         job.started_at = datetime.now(timezone.utc)
         session.report_status = "processing"
         db.commit()
 
-        payload_data = job.payload or {}
-        audio_path = payload_data.get("audio_path")
-        raw_text = session.raw_report_text
+    error_msg: str | None = None
+    nlp_result: dict | None = None
+    try:
+        nlp_result = run_nlp_report_pipeline(
+            session_id=session_id,
+            audio_path=audio_path,
+            raw_text=raw_text,
+        )
+    except Exception as exc:
+        error_msg = str(exc)
 
-        try:
-            nlp_result = run_nlp_report_pipeline(
-                session_id=session.id,
-                audio_path=audio_path,
-                raw_text=raw_text,
-                db=db,
-            )
-        except Exception as exc:
+    with SessionLocal() as db:
+        job = db.scalar(select(AiJob).where(AiJob.id == job_id))
+        session = db.scalar(select(MentoringSession).where(MentoringSession.id == session_id))
+        if job is None or session is None:
+            return
+
+        if error_msg is not None or nlp_result is None:
             job.status = "failed"
-            job.error_message = str(exc)
+            job.error_message = error_msg or "Pemrosesan laporan gagal"
             job.finished_at = datetime.now(timezone.utc)
             session.report_status = "failed"
             db.commit()

@@ -79,6 +79,7 @@ export default function MentorSessionPage() {
   const [activeSubmissionId, setActiveSubmissionId] = useState<string | null>(null);
   const [warpedImageUrl, setWarpedImageUrl] = useState<string | null>(null);
   const [gridCells, setGridCells] = useState<YaumiyahCellItem[]>([]);
+  const [submittingOmr, setSubmittingOmr] = useState(false);
   const [verifyingOmr, setVerifyingOmr] = useState(false);
 
   // Tab 3: NLP Audio / Text
@@ -101,6 +102,7 @@ export default function MentorSessionPage() {
   const [transcriptText, setTranscriptText] = useState("");
   const [sessionSummary, setSessionSummary] = useState<string | null>(null);
   const [progressCards, setProgressCards] = useState<StudentProgressItem[]>([]);
+  const [submittingNlp, setSubmittingNlp] = useState(false);
   const [verifyingNlp, setVerifyingNlp] = useState(false);
 
   const loadSession = useCallback(async () => {
@@ -274,10 +276,12 @@ export default function MentorSessionPage() {
 
   const handleUploadOmr = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingOmr) return;
     if (!selectedStudentId || !selectedFile) {
       setErrorMsg("Pilih siswa dan unggah foto lembar amalan terlebih dahulu.");
       return;
     }
+    setSubmittingOmr(true);
     setErrorMsg(null);
     setBannerMsg(null);
     try {
@@ -288,6 +292,8 @@ export default function MentorSessionPage() {
       setBannerMsg("Foto diterima — sedang membaca lembar amalan...");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Gagal mengunggah foto lembar amalan");
+    } finally {
+      setSubmittingOmr(false);
     }
   };
 
@@ -403,11 +409,12 @@ export default function MentorSessionPage() {
   };
 
   const handleSubmitNlp = async () => {
-    if (!sessionData) return;
+    if (!sessionData || submittingNlp) return;
     if (!reportText.trim() && !audioBlob) {
       setErrorMsg("Rekam suara atau ketik ringkasan laporan mentoring terlebih dahulu.");
       return;
     }
+    setSubmittingNlp(true);
     setErrorMsg(null);
     setBannerMsg(null);
     void saveOfflineDraft({
@@ -432,6 +439,8 @@ export default function MentorSessionPage() {
         "Koneksi terputus — rekaman suara dan catatan Anda aman tersimpan di perangkat ini.",
       );
       setErrorMsg(err instanceof Error ? err.message : "Gagal mengirim laporan mentoring");
+    } finally {
+      setSubmittingNlp(false);
     }
   };
 
@@ -771,10 +780,26 @@ export default function MentorSessionPage() {
 
                 <button
                   type="submit"
-                  className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-800 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-900"
+                  disabled={
+                    submittingOmr ||
+                    (omrJobId !== null &&
+                      (omrJobStatus === "queued" || omrJobStatus === "processing"))
+                  }
+                  className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-800 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  <Upload className="h-4 w-4" />
-                  Baca Lembar Amalan
+                  {submittingOmr ||
+                  (omrJobId !== null &&
+                    (omrJobStatus === "queued" || omrJobStatus === "processing")) ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Upload className="h-4 w-4" />
+                  )}
+                  {submittingOmr
+                    ? "Mengunggah foto..."
+                    : omrJobId !== null &&
+                        (omrJobStatus === "queued" || omrJobStatus === "processing")
+                      ? "Sedang membaca lembar..."
+                      : "Baca Lembar Amalan"}
                 </button>
               </form>
             </section>
@@ -955,11 +980,27 @@ export default function MentorSessionPage() {
 
                 <button
                   type="button"
+                  disabled={
+                    submittingNlp ||
+                    (nlpJobId !== null &&
+                      (nlpJobStatus === "queued" || nlpJobStatus === "processing"))
+                  }
                   onClick={handleSubmitNlp}
-                  className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-800 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-900"
+                  className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-800 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  <Send className="h-4 w-4" />
-                  Rangkum Laporan per Siswa
+                  {submittingNlp ||
+                  (nlpJobId !== null &&
+                    (nlpJobStatus === "queued" || nlpJobStatus === "processing")) ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Send className="h-4 w-4" />
+                  )}
+                  {submittingNlp
+                    ? "Mengirim laporan..."
+                    : nlpJobId !== null &&
+                        (nlpJobStatus === "queued" || nlpJobStatus === "processing")
+                      ? "Sedang merangkum laporan..."
+                      : "Rangkum Laporan per Siswa"}
                 </button>
               </div>
             </section>

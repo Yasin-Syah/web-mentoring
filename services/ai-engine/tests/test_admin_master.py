@@ -1,0 +1,200 @@
+import os
+from pathlib import Path
+import sys
+
+SERVICE_ROOT = Path(__file__).resolve().parents[1]
+if str(SERVICE_ROOT) not in sys.path:
+    sys.path.insert(0, str(SERVICE_ROOT))
+
+TEST_DB_PATH = SERVICE_ROOT / "test_admin_master.db"
+if TEST_DB_PATH.exists():
+    TEST_DB_PATH.unlink()
+
+os.environ["DATABASE_URL"] = f"sqlite:///{TEST_DB_PATH.as_posix()}"
+
+from fastapi.testclient import TestClient  # noqa: E402
+import pytest  # noqa: E402
+
+from app.core.database import engine  # noqa: E402
+from app.main import app  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def client():
+    with TestClient(app) as c:
+        yield c
+    engine.dispose()
+    if TEST_DB_PATH.exists():
+        TEST_DB_PATH.unlink()
+
+
+def _login_admin(client: TestClient) -> dict[str, str]:
+    resp = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@sekolahalampurwakarta.sch.id", "password": "password123"},
+    )
+    assert resp.status_code == 200, resp.text
+    token = resp.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_admin_master_crud_mentors_groups_students(client: TestClient) -> None:
+    headers = _login_admin(client)
+
+    # 1. Mentors CRUD + duplicate check + bcrypt login + deactivation
+    create_mentor_resp = client.post(
+        "/api/v1/admin/mentors",
+        headers=headers,
+        json={
+            "full_name": "Ustadz Yusuf",
+            "email": "Yusuf@SekolahAlamPurwakarta.sch.id ",
+            "password": "secret123",
+        },
+    )
+    assert create_mentor_resp.status_code == 201, create_mentor_resp.text
+    mentor = create_mentor_resp.json()
+    mentor_id = mentor["id"]
+    assert mentor["email"] == "yusuf@sekolahalampurwakarta.sch.id"
+    assert mentor["is_active"] is True
+
+    dup_mentor_resp = client.post(
+        "/api/v1/admin/mentors",
+        headers=headers,
+        json={
+            "full_name": "Ustadz Yusuf Dua",
+            "email": "yusuf@sekolahalampurwakarta.sch.id",
+            "password": "secret123",
+        },
+    )
+    assert dup_mentor_resp.status_code == 409
+
+    mentor_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "yusuf@sekolahalampurwakarta.sch.id", "password": "secret123"},
+    )
+    assert mentor_login.status_code == 200, mentor_login.text
+
+    update_mentor_resp = client.patch(
+        f"/api/v1/admin/mentors/{mentor_id}",
+        headers=headers,
+        json={"password": "newpass456", "is_active": False},
+    )
+    assert update_mentor_resp.status_code == 200, update_mentor_resp.text
+    assert update_mentor_resp.json()["is_active"] is False
+
+    inactive_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "yusuf@sekolahalampurwakarta.sch.id", "password": "newpass456"},
+    )
+    assert inactive_login.status_code == 401
+
+    reactivate_resp = client.patch(
+        f"/api/v1/admin/mentors/{mentor_id}",
+        headers=headers,
+        json={"is_active": True},
+    )
+    assert reactivate_resp.status_code == 200
+    relogin_resp = client.post(
+        "/api/v1/auth/login",
+        json={"email": "yusuf@sekolahalampurwakarta.sch.id", "password": "newpass456"},
+    )
+    assert relogin_resp.status_code == 200
+
+    # 2. Groups CRUD + protect non-empty delete + allow empty delete
+    group_a_resp = client.post(
+        "/api/v1/admin/groups",
+        headers=headers,
+        json={
+            "name": "Kelompok Saung Jati - Kelas 6 SD",
+            "grade_level": "SD-6",
+            "academic_year": "2026/2027-Ganjil",
+            "mentor_id": mentor_id,
+        },
+    )
+    assert group_a_resp.status_code == 201, group_a_resp.text
+    group_a = group_a_resp.json()
+    group_a_id = group_a["id"]
+    assert group_a["mentor_name"] == "Ustadz Yusuf"
+
+    group_b_resp = client.post(
+        "/api/v1/admin/groups",
+        headers=headers,
+        json={
+            "name": "Kelompok Saung Merbau - Kelas 8 SMP",
+            "grade_level": "SMP-8",
+            "academic_year": "2026/2027-Ganjil",
+        },
+    )
+    assert group_b_resp.status_code == 201, group_b_resp.text
+    group_b_id = group_b_resp.json()["id"]
+
+    edit_group_resp = client.patch(
+        f"/api/v1/admin/groups/{group_a_id}",
+        headers=headers,
+        json={"name": "Kelompok Saung Jati - Kelas 6A"},
+    )
+    assert edit_group_resp.status_code == 200
+    assert edit_group_resp.json()["name"] == "Kelompok Saung Jati - Kelas 6A"
+
+    # 3. Students CRUD + alias cleanup + duplicate NIS + move group + deactivation
+    student_resp = client.post(
+        "/api/v1/admin/students",
+        headers=headers,
+        json={
+            "nis": "SAP-2026-601",
+            "full_name": "Ali Zainal Abidin",
+            "aliases": ["  Ali ", "ali", ""],
+            "group_id": group_a_id,
+        },
+    )
+    assert student_resp.status_code == 201, student_resp.text
+    student = student_resp.json()
+    student_id = student["id"]
+    assert student["aliases"] == ["Ali"]
+    assert student["group_name"] == "Kelompok Saung Jati - Kelas 6A"
+
+    dup_student_resp = client.post(
+        "/api/v1/admin/students",
+        headers=headers,
+        json={
+            "nis": "sap-2026-601",
+            "full_name": "Duplikat NIS",
+            "aliases": [],
+            "group_id": group_a_id,
+        },
+    )
+    assert dup_student_resp.status_code == 409
+
+    # Reject deleting group_a while student is inside
+    blocked_delete = client.delete(f"/api/v1/admin/groups/{group_a_id}", headers=headers)
+    assert blocked_delete.status_code == 409
+
+    # Move student to group_b and deactivate
+    move_resp = client.patch(
+        f"/api/v1/admin/students/{student_id}",
+        headers=headers,
+        json={"group_id": group_b_id, "is_active": False},
+    )
+    assert move_resp.status_code == 200, move_resp.text
+    moved = move_resp.json()
+    assert moved["group_id"] == group_b_id
+    assert moved["is_active"] is False
+
+    # Now group_a is empty -> delete succeeds
+    ok_delete = client.delete(f"/api/v1/admin/groups/{group_a_id}", headers=headers)
+    assert ok_delete.status_code == 200
+    assert ok_delete.json()["deleted"] is True
+
+    # Excluded from /admin/groups active students, included in /admin/students?include_inactive=true
+    groups_after = client.get("/api/v1/admin/groups", headers=headers)
+    assert groups_after.status_code == 200
+    group_b_after = next(g for g in groups_after.json() if g["id"] == group_b_id)
+    assert all(s["id"] != student_id for s in group_b_after["students"])
+
+    students_all = client.get("/api/v1/admin/students?include_inactive=true", headers=headers)
+    assert students_all.status_code == 200
+    assert any(s["id"] == student_id and s["is_active"] is False for s in students_all.json())
+
+    students_active_only = client.get("/api/v1/admin/students?include_inactive=false", headers=headers)
+    assert students_active_only.status_code == 200
+    assert all(s["id"] != student_id for s in students_active_only.json())

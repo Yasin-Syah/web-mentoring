@@ -525,3 +525,131 @@ export async function fetchAnalyticsTrends(filters: {
 export async function fetchStudentAnalytics(studentId: string): Promise<StudentAnalyticsDetail> {
   return apiRequest<StudentAnalyticsDetail>(`/api/v1/analytics/students/${studentId}`);
 }
+
+export interface AdminMentor {
+  id: string;
+  full_name: string;
+  email: string;
+  role: string;
+  is_active: boolean;
+  created_at: string;
+  group_count: number;
+  group_names: string[];
+}
+
+export interface AdminStudent {
+  id: string;
+  nis: string;
+  full_name: string;
+  aliases: string[];
+  group_id: string | null;
+  group_name: string | null;
+  grade_level: string | null;
+  is_active: boolean;
+}
+
+export async function fetchAdminMentors(): Promise<AdminMentor[]> {
+  return apiRequest<AdminMentor[]>("/api/v1/admin/mentors");
+}
+
+export async function createAdminMentor(payload: {
+  full_name: string;
+  email: string;
+  password: string;
+}): Promise<AdminMentor> {
+  return apiRequest<AdminMentor>("/api/v1/admin/mentors", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateAdminMentor(
+  mentorId: string,
+  payload: {
+    full_name?: string;
+    email?: string;
+    password?: string;
+    is_active?: boolean;
+  },
+): Promise<AdminMentor> {
+  return apiRequest<AdminMentor>(`/api/v1/admin/mentors/${mentorId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function createAdminGroup(payload: {
+  name: string;
+  grade_level: string;
+  academic_year: string;
+  mentor_id?: string | null;
+}): Promise<MentoringGroup> {
+  return apiRequest<MentoringGroup>("/api/v1/admin/groups", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateAdminGroup(
+  groupId: string,
+  payload: {
+    name?: string;
+    grade_level?: string;
+    academic_year?: string;
+    mentor_id?: string | null;
+    clear_mentor?: boolean;
+  },
+): Promise<MentoringGroup> {
+  return apiRequest<MentoringGroup>(`/api/v1/admin/groups/${groupId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteAdminGroup(groupId: string): Promise<{ deleted: boolean; id: string }> {
+  return apiRequest<{ deleted: boolean; id: string }>(`/api/v1/admin/groups/${groupId}`, {
+    method: "DELETE",
+  });
+}
+
+export async function fetchAdminStudents(
+  params: { group_id?: string; include_inactive?: boolean } = {},
+): Promise<AdminStudent[]> {
+  const qs = new URLSearchParams();
+  if (params.group_id) qs.set("group_id", params.group_id);
+  if (params.include_inactive !== undefined) {
+    qs.set("include_inactive", String(params.include_inactive));
+  }
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return apiRequest<AdminStudent[]>(`/api/v1/admin/students${suffix}`);
+}
+
+export async function createAdminStudent(payload: {
+  nis: string;
+  full_name: string;
+  aliases: string[];
+  group_id?: string | null;
+  is_active?: boolean;
+}): Promise<AdminStudent> {
+  return apiRequest<AdminStudent>("/api/v1/admin/students", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateAdminStudent(
+  studentId: string,
+  payload: {
+    nis?: string;
+    full_name?: string;
+    aliases?: string[];
+    group_id?: string | null;
+    clear_group?: boolean;
+    is_active?: boolean;
+  },
+): Promise<AdminStudent> {
+  return apiRequest<AdminStudent>(`/api/v1/admin/students/${studentId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}

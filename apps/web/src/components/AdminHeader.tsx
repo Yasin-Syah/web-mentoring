@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BarChart3, ClipboardList, Leaf, LogOut } from "lucide-react";
+import { BarChart3, ClipboardList, Leaf, LogOut, Users } from "lucide-react";
 
 interface AdminHeaderProps {
   userName?: string | null;
@@ -12,6 +12,8 @@ interface AdminHeaderProps {
 export function AdminHeader({ userName, onLogout }: AdminHeaderProps) {
   const pathname = usePathname();
   const isAnalytics = pathname.startsWith("/admin/analytics");
+  const isMaster = pathname.startsWith("/admin/master");
+  const isOverview = !isAnalytics && !isMaster;
 
   return (
     <header className="sticky top-0 z-30 border-b border-stone-200 bg-white/95 backdrop-blur-sm">
@@ -42,27 +44,38 @@ export function AdminHeader({ userName, onLogout }: AdminHeaderProps) {
         </div>
 
         <div className="flex items-center justify-between gap-2 sm:justify-end">
-          <nav className="flex w-full items-center gap-1.5 rounded-xl bg-stone-100 p-1 sm:w-auto">
+          <nav className="flex w-full flex-wrap items-center gap-1 rounded-xl bg-stone-100 p-1 sm:w-auto sm:flex-nowrap">
             <Link
               href="/admin"
-              className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition sm:flex-initial sm:text-sm ${
-                !isAnalytics
+              className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition sm:flex-initial sm:px-3.5 sm:text-sm ${
+                isOverview
                   ? "bg-white text-emerald-800 shadow-sm"
                   : "text-stone-600 hover:text-stone-900"
               }`}
             >
-              <ClipboardList className="h-4 w-4" />
+              <ClipboardList className="h-4 w-4 shrink-0" />
               Kelola Mentoring
             </Link>
             <Link
+              href="/admin/master"
+              className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition sm:flex-initial sm:px-3.5 sm:text-sm ${
+                isMaster
+                  ? "bg-white text-emerald-800 shadow-sm"
+                  : "text-stone-600 hover:text-stone-900"
+              }`}
+            >
+              <Users className="h-4 w-4 shrink-0" />
+              Data Sekolah
+            </Link>
+            <Link
               href="/admin/analytics"
-              className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition sm:flex-initial sm:text-sm ${
+              className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition sm:flex-initial sm:px-3.5 sm:text-sm ${
                 isAnalytics
                   ? "bg-white text-emerald-800 shadow-sm"
                   : "text-stone-600 hover:text-stone-900"
               }`}
             >
-              <BarChart3 className="h-4 w-4" />
+              <BarChart3 className="h-4 w-4 shrink-0" />
               Laporan &amp; Perkembangan
             </Link>
           </nav>

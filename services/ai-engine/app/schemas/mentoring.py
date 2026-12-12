@@ -124,3 +124,70 @@ class MentorSessionDetailOut(BaseModel):
     session_summary: Optional[str] = None
     submissions: list[SubmissionSummaryOut] = []
     student_progress: list[StudentProgressOut] = []
+
+
+class MentorOut(BaseModel):
+    id: uuid.UUID
+    full_name: str
+    email: str
+    role: str
+    is_active: bool
+    created_at: datetime
+    group_count: int = 0
+    group_names: list[str] = []
+
+
+class MentorCreate(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=120)
+    email: str = Field(..., min_length=5, max_length=150)
+    password: str = Field(..., min_length=6, max_length=100)
+
+
+class MentorUpdate(BaseModel):
+    full_name: Optional[str] = Field(default=None, min_length=2, max_length=120)
+    email: Optional[str] = Field(default=None, min_length=5, max_length=150)
+    password: Optional[str] = Field(default=None, min_length=6, max_length=100)
+    is_active: Optional[bool] = None
+
+
+class GroupCreate(BaseModel):
+    name: str = Field(..., min_length=2, max_length=100)
+    grade_level: str = Field(..., min_length=2, max_length=20)
+    academic_year: str = Field(default="2026/2027-Ganjil", min_length=4, max_length=20)
+    mentor_id: Optional[uuid.UUID] = None
+
+
+class GroupUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=100)
+    grade_level: Optional[str] = Field(default=None, min_length=2, max_length=20)
+    academic_year: Optional[str] = Field(default=None, min_length=4, max_length=20)
+    mentor_id: Optional[uuid.UUID] = None
+    clear_mentor: bool = False
+
+
+class AdminStudentOut(BaseModel):
+    id: uuid.UUID
+    nis: str
+    full_name: str
+    aliases: list[str] = []
+    group_id: Optional[uuid.UUID] = None
+    group_name: Optional[str] = None
+    grade_level: Optional[str] = None
+    is_active: bool = True
+
+
+class StudentCreate(BaseModel):
+    nis: str = Field(..., min_length=2, max_length=30)
+    full_name: str = Field(..., min_length=2, max_length=120)
+    aliases: list[str] = Field(default_factory=list)
+    group_id: Optional[uuid.UUID] = None
+    is_active: bool = True
+
+
+class StudentUpdate(BaseModel):
+    nis: Optional[str] = Field(default=None, min_length=2, max_length=30)
+    full_name: Optional[str] = Field(default=None, min_length=2, max_length=120)
+    aliases: Optional[list[str]] = None
+    group_id: Optional[uuid.UUID] = None
+    clear_group: bool = False
+    is_active: Optional[bool] = None

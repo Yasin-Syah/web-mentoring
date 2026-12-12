@@ -178,6 +178,20 @@ export default function AdminDashboardPage() {
   }
 
   const selectedPdfGroup = groups.find((g) => g.id === pdfGroupId);
+  const gradeOptions = Array.from(
+    new Set([
+      ...groups.map((g) => g.grade_level),
+      "SD-1",
+      "SD-2",
+      "SD-3",
+      "SD-4",
+      "SD-5",
+      "SD-6",
+      "SMP-7",
+      "SMP-8",
+      "SMP-9",
+    ]),
+  );
 
   return (
     <div className="min-h-screen bg-[#FAF8F5] pb-14">
@@ -356,8 +370,11 @@ export default function AdminDashboardPage() {
                     onChange={(e) => setGradeLevel(e.target.value)}
                     className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-xs font-medium text-stone-800 outline-none focus:border-emerald-700"
                   >
-                    <option value="SD-5">SD-5</option>
-                    <option value="SMP-7">SMP-7</option>
+                    {gradeOptions.map((grade) => (
+                      <option key={grade} value={grade}>
+                        {grade}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>

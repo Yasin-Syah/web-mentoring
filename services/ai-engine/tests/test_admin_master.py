@@ -198,3 +198,47 @@ def test_admin_master_crud_mentors_groups_students(client: TestClient) -> None:
     students_active_only = client.get("/api/v1/admin/students?include_inactive=false", headers=headers)
     assert students_active_only.status_code == 200
     assert all(s["id"] != student_id for s in students_active_only.json())
+
+
+def test_public_accounts_reflects_updates_and_case_insensitive_login(client: TestClient) -> None:
+    headers = _login_admin(client)
+
+    accounts_before = client.get("/api/v1/auth/accounts")
+    assert accounts_before.status_code == 200, accounts_before.text
+    rows_before = accounts_before.json()
+    assert rows_before[0]["role"] == "admin_sekolah"
+    assert rows_before[0]["group_label"] == "Admin Sekolah"
+
+    # Case-insensitive login check for existing mentor created in previous test
+    mixed_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "YUSUF@SekolahAlamPurwakarta.sch.id", "password": "newpass456"},
+    )
+    assert mixed_login.status_code == 200, mixed_login.text
+
+    # Find Yusuf's mentor id, rename & deactivate, then check /accounts updates dynamically
+    mentors = client.get("/api/v1/admin/mentors", headers=headers).json()
+    yusuf = next(m for m in mentors if m["email"] == "yusuf@sekolahalampurwakarta.sch.id")
+
+    rename_resp = client.patch(
+        f"/api/v1/admin/mentors/{yusuf['id']}",
+        headers=headers,
+        json={"full_name": "Ustadz Yusuf Baru"},
+    )
+    assert rename_resp.status_code == 200
+
+    accounts_renamed = client.get("/api/v1/auth/accounts").json()
+    assert any(
+        a["email"] == "yusuf@sekolahalampurwakarta.sch.id" and a["full_name"] == "Ustadz Yusuf Baru"
+        for a in accounts_renamed
+    )
+
+    deactivate_resp = client.patch(
+        f"/api/v1/admin/mentors/{yusuf['id']}",
+        headers=headers,
+        json={"is_active": False},
+    )
+    assert deactivate_resp.status_code == 200
+
+    accounts_after_deactivate = client.get("/api/v1/auth/accounts").json()
+    assert all(a["email"] != "yusuf@sekolahalampurwakarta.sch.id" for a in accounts_after_deactivate)

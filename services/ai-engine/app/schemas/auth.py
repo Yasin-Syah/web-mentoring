@@ -20,3 +20,10 @@ class LoginResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: UserOut
+
+
+class PublicAccountOut(BaseModel):
+    full_name: str
+    email: str
+    role: str
+    group_label: str

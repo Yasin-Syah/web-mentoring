@@ -214,6 +214,19 @@ export async function fetchMe(token?: string): Promise<AuthUser> {
   return apiRequest<AuthUser>("/api/v1/auth/me", {}, token);
 }
 
+export interface PublicAccount {
+  full_name: string;
+  email: string;
+  role: UserRole;
+  group_label: string;
+}
+
+export async function fetchPublicAccounts(): Promise<PublicAccount[]> {
+  return apiRequest<PublicAccount[]>("/api/v1/auth/accounts", {
+    cache: "no-store",
+  });
+}
+
 export async function fetchWeeks(): Promise<AcademicWeek[]> {
   return apiRequest<AcademicWeek[]>("/api/v1/mentor/weeks");
 }

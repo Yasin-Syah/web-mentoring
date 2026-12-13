@@ -21,12 +21,25 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.models.orm import Base
 
 
+class DimInstitution(Base):
+    __tablename__ = "dim_institution"
+    __table_args__ = {"schema": "dw"}
+
+    institution_sk: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    institution_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), unique=True, nullable=False)
+    code: Mapped[str] = mapped_column(String(30), nullable=False)
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    type: Mapped[str] = mapped_column(String(30), nullable=False)
+    city: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+
+
 class DimWeek(Base):
     __tablename__ = "dim_week"
     __table_args__ = {"schema": "dw"}
 
     week_sk: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     week_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), unique=True, nullable=False)
+    institution_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid(as_uuid=True), nullable=True)
     academic_year: Mapped[str] = mapped_column(String(20), nullable=False)
     week_number: Mapped[int] = mapped_column(Integer, nullable=False)
     start_date: Mapped[date] = mapped_column(Date, nullable=False)
@@ -39,6 +52,7 @@ class DimMentor(Base):
 
     mentor_sk: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     mentor_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), unique=True, nullable=False)
+    institution_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid(as_uuid=True), nullable=True)
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
 
 
@@ -48,6 +62,7 @@ class DimMaterial(Base):
 
     material_sk: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     material_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), unique=True, nullable=False)
+    institution_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid(as_uuid=True), nullable=True)
     grade_level: Mapped[str] = mapped_column(String(20), nullable=False)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
 
@@ -58,6 +73,7 @@ class DimStudent(Base):
 
     student_sk: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     student_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    institution_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid(as_uuid=True), nullable=True)
     nis: Mapped[str] = mapped_column(String(30), nullable=False)
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
     grade_level: Mapped[str] = mapped_column(String(20), nullable=False)
@@ -78,6 +94,9 @@ class FactWeeklyMentoring(Base):
 
     fact_id: Mapped[int] = mapped_column(
         BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    institution_sk: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("dw.dim_institution.institution_sk"), nullable=True
     )
     student_sk: Mapped[int] = mapped_column(
         Integer, ForeignKey("dw.dim_student.student_sk"), nullable=False

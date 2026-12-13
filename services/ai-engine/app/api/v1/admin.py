@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.database import get_db
-from app.core.security import hash_password, require_roles
+from app.core.security import hash_password, require_roles, resolve_institution_id
 from app.models.orm import (
     AcademicWeek,
     MentoringGroup,
@@ -31,6 +31,7 @@ from app.schemas.mentoring import (
     StudentCreate,
     StudentOut,
     StudentUpdate,
+    WeekCreate,
     WeekOut,
 )
 
@@ -40,20 +41,66 @@ router = APIRouter(prefix="/admin", tags=["Admin"])
 @router.get("/weeks", response_model=list[WeekOut])
 def list_weeks(
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles("admin_sekolah", "mentor")),
+    _: User = Depends(require_roles("admin_sekolah", "mentor", "master_admin")),
+    inst_id: uuid.UUID = Depends(resolve_institution_id),
 ) -> list[WeekOut]:
-    weeks = db.scalars(select(AcademicWeek).order_by(AcademicWeek.week_number.asc())).all()
+    weeks = db.scalars(
+        select(AcademicWeek)
+        .where(AcademicWeek.institution_id == inst_id)
+        .order_by(AcademicWeek.academic_year.desc(), AcademicWeek.week_number.asc())
+    ).all()
     return [WeekOut.model_validate(w) for w in weeks]
+
+
+@router.post("/weeks", response_model=WeekOut, status_code=status.HTTP_201_CREATED)
+def create_week(
+    payload: WeekCreate,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles("admin_sekolah", "master_admin")),
+    inst_id: uuid.UUID = Depends(resolve_institution_id),
+) -> WeekOut:
+    if payload.end_date < payload.start_date:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Tanggal selesai pekan tidak boleh sebelum tanggal mulai",
+        )
+    academic_year = payload.academic_year.strip()
+    existing = db.scalar(
+        select(AcademicWeek).where(
+            AcademicWeek.institution_id == inst_id,
+            AcademicWeek.academic_year == academic_year,
+            AcademicWeek.week_number == payload.week_number,
+        )
+    )
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Pekan {payload.week_number} pada tahun ajaran {academic_year} sudah ada",
+        )
+
+    week = AcademicWeek(
+        institution_id=inst_id,
+        academic_year=academic_year,
+        week_number=payload.week_number,
+        start_date=payload.start_date,
+        end_date=payload.end_date,
+    )
+    db.add(week)
+    db.commit()
+    db.refresh(week)
+    return WeekOut.model_validate(week)
 
 
 @router.get("/materials", response_model=list[MaterialOut])
 def list_materials(
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles("admin_sekolah")),
+    _: User = Depends(require_roles("admin_sekolah", "master_admin")),
+    inst_id: uuid.UUID = Depends(resolve_institution_id),
 ) -> list[MaterialOut]:
     rows = db.execute(
         select(WeeklyMaterial, AcademicWeek.week_number)
         .join(AcademicWeek, WeeklyMaterial.week_id == AcademicWeek.id)
+        .where(WeeklyMaterial.institution_id == inst_id)
         .order_by(AcademicWeek.week_number.asc(), WeeklyMaterial.grade_level.asc())
     ).all()
     return [
@@ -75,17 +122,24 @@ def list_materials(
 def create_material(
     payload: MaterialCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles("admin_sekolah")),
+    current_user: User = Depends(require_roles("admin_sekolah", "master_admin")),
+    inst_id: uuid.UUID = Depends(resolve_institution_id),
 ) -> MaterialOut:
-    week = db.scalar(select(AcademicWeek).where(AcademicWeek.id == payload.week_id))
+    week = db.scalar(
+        select(AcademicWeek).where(
+            AcademicWeek.id == payload.week_id,
+            AcademicWeek.institution_id == inst_id,
+        )
+    )
     if week is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pekan akademik tidak ditemukan")
 
     material = WeeklyMaterial(
+        institution_id=inst_id,
         week_id=payload.week_id,
-        grade_level=payload.grade_level,
-        title=payload.title,
-        key_objectives=payload.key_objectives,
+        grade_level=payload.grade_level.strip(),
+        title=payload.title.strip(),
+        key_objectives=payload.key_objectives.strip(),
         file_url=payload.file_url,
         uploaded_by=current_user.id,
     )
@@ -113,9 +167,15 @@ async def upload_material_with_pdf(
     key_objectives: str = Form(..., min_length=5),
     file: UploadFile | None = File(default=None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles("admin_sekolah")),
+    current_user: User = Depends(require_roles("admin_sekolah", "master_admin")),
+    inst_id: uuid.UUID = Depends(resolve_institution_id),
 ) -> MaterialOut:
-    week = db.scalar(select(AcademicWeek).where(AcademicWeek.id == week_id))
+    week = db.scalar(
+        select(AcademicWeek).where(
+            AcademicWeek.id == week_id,
+            AcademicWeek.institution_id == inst_id,
+        )
+    )
     if week is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pekan akademik tidak ditemukan")
 
@@ -153,6 +213,7 @@ async def upload_material_with_pdf(
         saved_file_url = f"/storage/materials/{filename}"
 
     material = WeeklyMaterial(
+        institution_id=inst_id,
         week_id=week_id,
         grade_level=grade_level.strip(),
         title=title.strip(),
@@ -179,13 +240,15 @@ async def upload_material_with_pdf(
 @router.get("/attendance", response_model=list[AttendanceRecordOut])
 def list_mentor_attendance(
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles("admin_sekolah")),
+    _: User = Depends(require_roles("admin_sekolah", "master_admin")),
+    inst_id: uuid.UUID = Depends(resolve_institution_id),
 ) -> list[AttendanceRecordOut]:
     rows = db.execute(
         select(MentoringSession, MentoringGroup, AcademicWeek, User)
         .join(MentoringGroup, MentoringSession.group_id == MentoringGroup.id)
         .join(AcademicWeek, MentoringSession.week_id == AcademicWeek.id)
         .join(User, MentoringSession.mentor_id == User.id)
+        .where(MentoringGroup.institution_id == inst_id)
         .order_by(AcademicWeek.week_number.desc(), MentoringSession.session_date.desc())
     ).all()
 
@@ -298,16 +361,20 @@ def _build_mentor_out(db: Session, mentor: User) -> MentorOut:
 @router.get("/mentors", response_model=list[MentorOut])
 def list_mentors(
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles("admin_sekolah")),
+    _: User = Depends(require_roles("admin_sekolah", "master_admin")),
+    inst_id: uuid.UUID = Depends(resolve_institution_id),
 ) -> list[MentorOut]:
     mentors = db.scalars(
         select(User)
-        .where(User.role == "mentor")
+        .where(User.role == "mentor", User.institution_id == inst_id)
         .order_by(User.is_active.desc(), User.full_name.asc())
     ).all()
     groups = db.scalars(
         select(MentoringGroup)
-        .where(MentoringGroup.mentor_id.is_not(None))
+        .where(
+            MentoringGroup.institution_id == inst_id,
+            MentoringGroup.mentor_id.is_not(None),
+        )
         .order_by(MentoringGroup.grade_level.asc(), MentoringGroup.name.asc())
     ).all()
     groups_by_mentor: dict[uuid.UUID, list[str]] = {}
@@ -334,7 +401,8 @@ def list_mentors(
 def create_mentor(
     payload: MentorCreate,
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles("admin_sekolah")),
+    _: User = Depends(require_roles("admin_sekolah", "master_admin")),
+    inst_id: uuid.UUID = Depends(resolve_institution_id),
 ) -> MentorOut:
     email = _normalize_email(payload.email)
     existing = db.scalar(select(User).where(func.lower(User.email) == email))
@@ -349,6 +417,7 @@ def create_mentor(
         email=email,
         password_hash=hash_password(payload.password),
         role="mentor",
+        institution_id=inst_id,
         is_active=True,
     )
     db.add(mentor)
@@ -362,9 +431,16 @@ def update_mentor(
     mentor_id: uuid.UUID,
     payload: MentorUpdate,
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles("admin_sekolah")),
+    _: User = Depends(require_roles("admin_sekolah", "master_admin")),
+    inst_id: uuid.UUID = Depends(resolve_institution_id),
 ) -> MentorOut:
-    mentor = db.scalar(select(User).where(User.id == mentor_id, User.role == "mentor"))
+    mentor = db.scalar(
+        select(User).where(
+            User.id == mentor_id,
+            User.role == "mentor",
+            User.institution_id == inst_id,
+        )
+    )
     if mentor is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Mentor tidak ditemukan")
 
@@ -397,10 +473,13 @@ def update_mentor(
 @router.get("/groups", response_model=list[GroupOut])
 def list_groups_with_students(
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles("admin_sekolah")),
+    _: User = Depends(require_roles("admin_sekolah", "master_admin")),
+    inst_id: uuid.UUID = Depends(resolve_institution_id),
 ) -> list[GroupOut]:
     groups = db.scalars(
-        select(MentoringGroup).order_by(MentoringGroup.grade_level.asc(), MentoringGroup.name.asc())
+        select(MentoringGroup)
+        .where(MentoringGroup.institution_id == inst_id)
+        .order_by(MentoringGroup.grade_level.asc(), MentoringGroup.name.asc())
     ).all()
     return [_build_group_out(db, group) for group in groups]
 
@@ -409,14 +488,22 @@ def list_groups_with_students(
 def create_group(
     payload: GroupCreate,
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles("admin_sekolah")),
+    _: User = Depends(require_roles("admin_sekolah", "master_admin")),
+    inst_id: uuid.UUID = Depends(resolve_institution_id),
 ) -> GroupOut:
     if payload.mentor_id is not None:
-        mentor = db.scalar(select(User).where(User.id == payload.mentor_id, User.role == "mentor"))
+        mentor = db.scalar(
+            select(User).where(
+                User.id == payload.mentor_id,
+                User.role == "mentor",
+                User.institution_id == inst_id,
+            )
+        )
         if mentor is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Mentor tidak ditemukan")
 
     group = MentoringGroup(
+        institution_id=inst_id,
         name=payload.name.strip(),
         grade_level=payload.grade_level.strip(),
         academic_year=payload.academic_year.strip(),
@@ -433,9 +520,15 @@ def update_group(
     group_id: uuid.UUID,
     payload: GroupUpdate,
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles("admin_sekolah")),
+    _: User = Depends(require_roles("admin_sekolah", "master_admin")),
+    inst_id: uuid.UUID = Depends(resolve_institution_id),
 ) -> GroupOut:
-    group = db.scalar(select(MentoringGroup).where(MentoringGroup.id == group_id))
+    group = db.scalar(
+        select(MentoringGroup).where(
+            MentoringGroup.id == group_id,
+            MentoringGroup.institution_id == inst_id,
+        )
+    )
     if group is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Kelompok tidak ditemukan")
 
@@ -449,7 +542,13 @@ def update_group(
     if payload.clear_mentor:
         group.mentor_id = None
     elif payload.mentor_id is not None:
-        mentor = db.scalar(select(User).where(User.id == payload.mentor_id, User.role == "mentor"))
+        mentor = db.scalar(
+            select(User).where(
+                User.id == payload.mentor_id,
+                User.role == "mentor",
+                User.institution_id == inst_id,
+            )
+        )
         if mentor is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Mentor tidak ditemukan")
         group.mentor_id = payload.mentor_id
@@ -463,9 +562,15 @@ def update_group(
 def delete_group(
     group_id: uuid.UUID,
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles("admin_sekolah")),
+    _: User = Depends(require_roles("admin_sekolah", "master_admin")),
+    inst_id: uuid.UUID = Depends(resolve_institution_id),
 ) -> dict[str, object]:
-    group = db.scalar(select(MentoringGroup).where(MentoringGroup.id == group_id))
+    group = db.scalar(
+        select(MentoringGroup).where(
+            MentoringGroup.id == group_id,
+            MentoringGroup.institution_id == inst_id,
+        )
+    )
     if group is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Kelompok tidak ditemukan")
 
@@ -489,10 +594,13 @@ def list_students(
     group_id: uuid.UUID | None = Query(default=None),
     include_inactive: bool = Query(default=True),
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles("admin_sekolah")),
+    _: User = Depends(require_roles("admin_sekolah", "master_admin")),
+    inst_id: uuid.UUID = Depends(resolve_institution_id),
 ) -> list[AdminStudentOut]:
-    stmt = select(Student, MentoringGroup).outerjoin(
-        MentoringGroup, Student.group_id == MentoringGroup.id
+    stmt = (
+        select(Student, MentoringGroup)
+        .outerjoin(MentoringGroup, Student.group_id == MentoringGroup.id)
+        .where(Student.institution_id == inst_id)
     )
     if group_id is not None:
         stmt = stmt.where(Student.group_id == group_id)
@@ -512,10 +620,16 @@ def list_students(
 def create_student(
     payload: StudentCreate,
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles("admin_sekolah")),
+    _: User = Depends(require_roles("admin_sekolah", "master_admin")),
+    inst_id: uuid.UUID = Depends(resolve_institution_id),
 ) -> AdminStudentOut:
     nis = payload.nis.strip()
-    existing = db.scalar(select(Student).where(func.lower(Student.nis) == nis.lower()))
+    existing = db.scalar(
+        select(Student).where(
+            Student.institution_id == inst_id,
+            func.lower(Student.nis) == nis.lower(),
+        )
+    )
     if existing is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -524,13 +638,19 @@ def create_student(
 
     group: MentoringGroup | None = None
     if payload.group_id is not None:
-        group = db.scalar(select(MentoringGroup).where(MentoringGroup.id == payload.group_id))
+        group = db.scalar(
+            select(MentoringGroup).where(
+                MentoringGroup.id == payload.group_id,
+                MentoringGroup.institution_id == inst_id,
+            )
+        )
         if group is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Kelompok tidak ditemukan"
             )
 
     student = Student(
+        institution_id=inst_id,
         nis=nis,
         full_name=payload.full_name.strip(),
         aliases=_clean_aliases(payload.aliases),
@@ -548,16 +668,23 @@ def update_student(
     student_id: uuid.UUID,
     payload: StudentUpdate,
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles("admin_sekolah")),
+    _: User = Depends(require_roles("admin_sekolah", "master_admin")),
+    inst_id: uuid.UUID = Depends(resolve_institution_id),
 ) -> AdminStudentOut:
-    student = db.scalar(select(Student).where(Student.id == student_id))
+    student = db.scalar(
+        select(Student).where(Student.id == student_id, Student.institution_id == inst_id)
+    )
     if student is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Siswa tidak ditemukan")
 
     if payload.nis is not None:
         nis = payload.nis.strip()
         duplicate = db.scalar(
-            select(Student).where(func.lower(Student.nis) == nis.lower(), Student.id != student_id)
+            select(Student).where(
+                Student.institution_id == inst_id,
+                func.lower(Student.nis) == nis.lower(),
+                Student.id != student_id,
+            )
         )
         if duplicate is not None:
             raise HTTPException(
@@ -575,7 +702,12 @@ def update_student(
     if payload.clear_group:
         student.group_id = None
     elif payload.group_id is not None:
-        group = db.scalar(select(MentoringGroup).where(MentoringGroup.id == payload.group_id))
+        group = db.scalar(
+            select(MentoringGroup).where(
+                MentoringGroup.id == payload.group_id,
+                MentoringGroup.institution_id == inst_id,
+            )
+        )
         if group is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Kelompok tidak ditemukan"

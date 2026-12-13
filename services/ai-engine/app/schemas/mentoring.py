@@ -15,6 +15,13 @@ class WeekOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class WeekCreate(BaseModel):
+    academic_year: str = Field(default="2026/2027-Ganjil", min_length=4, max_length=20)
+    week_number: int = Field(..., ge=1, le=53)
+    start_date: date
+    end_date: date
+
+
 class MaterialCreate(BaseModel):
     week_id: uuid.UUID
     grade_level: str = Field(..., min_length=2, max_length=20)

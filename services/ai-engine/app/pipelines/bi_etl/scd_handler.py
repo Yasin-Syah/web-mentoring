@@ -3,18 +3,39 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.dw_orm import DimMaterial, DimMentor, DimStudent, DimWeek
-from app.models.orm import AcademicWeek, MentoringGroup, Student, User, WeeklyMaterial
+from app.models.dw_orm import DimInstitution, DimMaterial, DimMentor, DimStudent, DimWeek
+from app.models.orm import AcademicWeek, Institution, MentoringGroup, Student, User, WeeklyMaterial
 
 
 def sync_dimensions(db: Session) -> dict[str, int]:
-    """Synchronize dw.dim_week, dw.dim_mentor, dw.dim_material, and SCD Type 2 dw.dim_student."""
+    """Synchronize dw.dim_institution, dw.dim_week, dw.dim_mentor, dw.dim_material, and SCD Type 2 dw.dim_student."""
     now = datetime.now(timezone.utc)
+    institutions_synced = 0
     weeks_synced = 0
     mentors_synced = 0
     materials_synced = 0
     students_inserted = 0
     students_scd2_versioned = 0
+
+    # 0. dw.dim_institution
+    for inst in db.scalars(select(Institution)).all():
+        dim_inst = db.scalar(select(DimInstitution).where(DimInstitution.institution_id == inst.id))
+        if dim_inst is None:
+            db.add(
+                DimInstitution(
+                    institution_id=inst.id,
+                    code=inst.code,
+                    name=inst.name,
+                    type=inst.type,
+                    city=inst.city,
+                )
+            )
+        else:
+            dim_inst.code = inst.code
+            dim_inst.name = inst.name
+            dim_inst.type = inst.type
+            dim_inst.city = inst.city
+        institutions_synced += 1
 
     # 1. dw.dim_week
     for w in db.scalars(select(AcademicWeek)).all():
@@ -23,6 +44,7 @@ def sync_dimensions(db: Session) -> dict[str, int]:
             db.add(
                 DimWeek(
                     week_id=w.id,
+                    institution_id=w.institution_id,
                     academic_year=w.academic_year,
                     week_number=w.week_number,
                     start_date=w.start_date,
@@ -30,6 +52,7 @@ def sync_dimensions(db: Session) -> dict[str, int]:
                 )
             )
         else:
+            dim_w.institution_id = w.institution_id
             dim_w.academic_year = w.academic_year
             dim_w.week_number = w.week_number
             dim_w.start_date = w.start_date
@@ -40,8 +63,15 @@ def sync_dimensions(db: Session) -> dict[str, int]:
     for u in db.scalars(select(User).where(User.role == "mentor")).all():
         dim_m = db.scalar(select(DimMentor).where(DimMentor.mentor_id == u.id))
         if dim_m is None:
-            db.add(DimMentor(mentor_id=u.id, full_name=u.full_name))
+            db.add(
+                DimMentor(
+                    mentor_id=u.id,
+                    institution_id=u.institution_id,
+                    full_name=u.full_name,
+                )
+            )
         else:
+            dim_m.institution_id = u.institution_id
             dim_m.full_name = u.full_name
         mentors_synced += 1
 
@@ -52,11 +82,13 @@ def sync_dimensions(db: Session) -> dict[str, int]:
             db.add(
                 DimMaterial(
                     material_id=mat.id,
+                    institution_id=mat.institution_id,
                     grade_level=mat.grade_level,
                     title=mat.title,
                 )
             )
         else:
+            dim_mat.institution_id = mat.institution_id
             dim_mat.grade_level = mat.grade_level
             dim_mat.title = mat.title
         materials_synced += 1
@@ -78,6 +110,7 @@ def sync_dimensions(db: Session) -> dict[str, int]:
             db.add(
                 DimStudent(
                     student_id=st.id,
+                    institution_id=st.institution_id,
                     nis=st.nis,
                     full_name=st.full_name,
                     grade_level=grade_level,
@@ -93,6 +126,7 @@ def sync_dimensions(db: Session) -> dict[str, int]:
             or current_dim.grade_level != grade_level
             or current_dim.full_name != st.full_name
             or current_dim.nis != st.nis
+            or current_dim.institution_id != st.institution_id
         ):
             # SCD Type 2: close old version and insert new active version
             current_dim.is_current = False
@@ -100,6 +134,7 @@ def sync_dimensions(db: Session) -> dict[str, int]:
             db.add(
                 DimStudent(
                     student_id=st.id,
+                    institution_id=st.institution_id,
                     nis=st.nis,
                     full_name=st.full_name,
                     grade_level=grade_level,
@@ -113,6 +148,7 @@ def sync_dimensions(db: Session) -> dict[str, int]:
 
     db.commit()
     return {
+        "dim_institutions": institutions_synced,
         "dim_weeks": weeks_synced,
         "dim_mentors": mentors_synced,
         "dim_materials": materials_synced,

@@ -11,6 +11,7 @@ import app.models.dw_orm  # noqa: F401
 from app.models.orm import (
     AcademicWeek,
     Base,
+    Institution,
     MentoringGroup,
     MentoringSession,
     Student,
@@ -19,6 +20,8 @@ from app.models.orm import (
     YaumiyahItem,
 )
 
+DEFAULT_INSTITUTION_ID = uuid.UUID("00000000-0000-4000-8000-000000000001")
+MASTER_ADMIN_ID = uuid.UUID("11111111-1111-4111-8111-111111111100")
 ADMIN_ID = uuid.UUID("11111111-1111-4111-8111-111111111101")
 MENTOR_SALMAN_ID = uuid.UUID("11111111-1111-4111-8111-111111111102")
 MENTOR_AISYAH_ID = uuid.UUID("11111111-1111-4111-8111-111111111103")
@@ -41,13 +44,33 @@ def seed_initial_data(db: Session) -> None:
 
     pw_hash = hash_password("password123")
 
+    default_institution = Institution(
+        id=DEFAULT_INSTITUTION_ID,
+        code="SAP-PWK",
+        name="Sekolah Alam Purwakarta",
+        type="sekolah_terpadu",
+        city="Purwakarta",
+        is_active=True,
+    )
+    db.add(default_institution)
+    db.flush()
+
     users = [
+        User(
+            id=MASTER_ADMIN_ID,
+            full_name="Master Admin Pusat",
+            email="master@mentoring.id",
+            password_hash=pw_hash,
+            role="master_admin",
+            institution_id=None,
+        ),
         User(
             id=ADMIN_ID,
             full_name="Ustadz Ahmad Fauzi",
             email="admin@sekolahalampurwakarta.sch.id",
             password_hash=pw_hash,
             role="admin_sekolah",
+            institution_id=DEFAULT_INSTITUTION_ID,
         ),
         User(
             id=MENTOR_SALMAN_ID,
@@ -55,6 +78,7 @@ def seed_initial_data(db: Session) -> None:
             email="salman@sekolahalampurwakarta.sch.id",
             password_hash=pw_hash,
             role="mentor",
+            institution_id=DEFAULT_INSTITUTION_ID,
         ),
         User(
             id=MENTOR_AISYAH_ID,
@@ -62,6 +86,7 @@ def seed_initial_data(db: Session) -> None:
             email="aisyah@sekolahalampurwakarta.sch.id",
             password_hash=pw_hash,
             role="mentor",
+            institution_id=DEFAULT_INSTITUTION_ID,
         ),
     ]
     db.add_all(users)
@@ -70,6 +95,7 @@ def seed_initial_data(db: Session) -> None:
     groups = [
         MentoringGroup(
             id=GROUP_SD5_ID,
+            institution_id=DEFAULT_INSTITUTION_ID,
             name="Kelompok Saung Pinus - Kelas 5 SD",
             grade_level="SD-5",
             mentor_id=MENTOR_SALMAN_ID,
@@ -77,6 +103,7 @@ def seed_initial_data(db: Session) -> None:
         ),
         MentoringGroup(
             id=GROUP_SMP7_ID,
+            institution_id=DEFAULT_INSTITUTION_ID,
             name="Kelompok Saung Bambu - Kelas 7 SMP",
             grade_level="SMP-7",
             mentor_id=MENTOR_AISYAH_ID,
@@ -89,6 +116,7 @@ def seed_initial_data(db: Session) -> None:
     students = [
         Student(
             id=uuid.UUID("33333333-3333-4333-8333-333333333301"),
+            institution_id=DEFAULT_INSTITUTION_ID,
             nis="SAP-2026-501",
             full_name="Muhammad Farhan Pratama",
             aliases=["Farhan", "Aan"],
@@ -96,6 +124,7 @@ def seed_initial_data(db: Session) -> None:
         ),
         Student(
             id=uuid.UUID("33333333-3333-4333-8333-333333333302"),
+            institution_id=DEFAULT_INSTITUTION_ID,
             nis="SAP-2026-502",
             full_name="Zayd Abdurrahman",
             aliases=["Zayd", "Zaid"],
@@ -103,6 +132,7 @@ def seed_initial_data(db: Session) -> None:
         ),
         Student(
             id=uuid.UUID("33333333-3333-4333-8333-333333333303"),
+            institution_id=DEFAULT_INSTITUTION_ID,
             nis="SAP-2026-503",
             full_name="Rayyan Al-Fatih",
             aliases=["Rayyan", "Yan"],
@@ -110,6 +140,7 @@ def seed_initial_data(db: Session) -> None:
         ),
         Student(
             id=uuid.UUID("33333333-3333-4333-8333-333333333304"),
+            institution_id=DEFAULT_INSTITUTION_ID,
             nis="SAP-2026-504",
             full_name="Bintang Ramadhan",
             aliases=["Bintang", "Bin"],
@@ -117,6 +148,7 @@ def seed_initial_data(db: Session) -> None:
         ),
         Student(
             id=uuid.UUID("33333333-3333-4333-8333-333333333305"),
+            institution_id=DEFAULT_INSTITUTION_ID,
             nis="SAP-2026-505",
             full_name="Daffa Hakim Nugroho",
             aliases=["Daffa", "Daf"],
@@ -124,6 +156,7 @@ def seed_initial_data(db: Session) -> None:
         ),
         Student(
             id=uuid.UUID("33333333-3333-4333-8333-333333333306"),
+            institution_id=DEFAULT_INSTITUTION_ID,
             nis="SAP-2026-701",
             full_name="Aisyah Zahra Salsabila",
             aliases=["Zahra", "Ara"],
@@ -131,6 +164,7 @@ def seed_initial_data(db: Session) -> None:
         ),
         Student(
             id=uuid.UUID("33333333-3333-4333-8333-333333333307"),
+            institution_id=DEFAULT_INSTITUTION_ID,
             nis="SAP-2026-702",
             full_name="Nayla Putri Azzahra",
             aliases=["Nayla", "Nay"],
@@ -138,6 +172,7 @@ def seed_initial_data(db: Session) -> None:
         ),
         Student(
             id=uuid.UUID("33333333-3333-4333-8333-333333333308"),
+            institution_id=DEFAULT_INSTITUTION_ID,
             nis="SAP-2026-703",
             full_name="Khadijah Salma Fitria",
             aliases=["Salma", "Ima"],
@@ -145,6 +180,7 @@ def seed_initial_data(db: Session) -> None:
         ),
         Student(
             id=uuid.UUID("33333333-3333-4333-8333-333333333309"),
+            institution_id=DEFAULT_INSTITUTION_ID,
             nis="SAP-2026-704",
             full_name="Hana Humaira",
             aliases=["Hana", "Humaira"],
@@ -152,6 +188,7 @@ def seed_initial_data(db: Session) -> None:
         ),
         Student(
             id=uuid.UUID("33333333-3333-4333-8333-333333333310"),
+            institution_id=DEFAULT_INSTITUTION_ID,
             nis="SAP-2026-705",
             full_name="Bilqis Nurul Izzah",
             aliases=["Bilqis", "Iqis"],
@@ -175,6 +212,7 @@ def seed_initial_data(db: Session) -> None:
     weeks = [
         AcademicWeek(
             id=WEEK_IDS[0],
+            institution_id=DEFAULT_INSTITUTION_ID,
             academic_year="2026/2027-Ganjil",
             week_number=1,
             start_date=date(2026, 7, 20),
@@ -182,6 +220,7 @@ def seed_initial_data(db: Session) -> None:
         ),
         AcademicWeek(
             id=WEEK_IDS[1],
+            institution_id=DEFAULT_INSTITUTION_ID,
             academic_year="2026/2027-Ganjil",
             week_number=2,
             start_date=date(2026, 7, 27),
@@ -189,6 +228,7 @@ def seed_initial_data(db: Session) -> None:
         ),
         AcademicWeek(
             id=WEEK_IDS[2],
+            institution_id=DEFAULT_INSTITUTION_ID,
             academic_year="2026/2027-Ganjil",
             week_number=3,
             start_date=date(2026, 8, 3),
@@ -196,6 +236,7 @@ def seed_initial_data(db: Session) -> None:
         ),
         AcademicWeek(
             id=WEEK_IDS[3],
+            institution_id=DEFAULT_INSTITUTION_ID,
             academic_year="2026/2027-Ganjil",
             week_number=4,
             start_date=date(2026, 8, 10),
@@ -208,6 +249,7 @@ def seed_initial_data(db: Session) -> None:
     materials = [
         WeeklyMaterial(
             id=uuid.UUID("55555555-5555-4555-8555-555555555501"),
+            institution_id=DEFAULT_INSTITUTION_ID,
             week_id=WEEK_IDS[0],
             grade_level="SD-5",
             title="Adab Menjaga Shalat Lima Waktu di Awal Waktu",
@@ -216,6 +258,7 @@ def seed_initial_data(db: Session) -> None:
         ),
         WeeklyMaterial(
             id=uuid.UUID("55555555-5555-4555-8555-555555555502"),
+            institution_id=DEFAULT_INSTITUTION_ID,
             week_id=WEEK_IDS[0],
             grade_level="SMP-7",
             title="Membangun Kesadaran Shalat Khusyuk & Amanah",
@@ -224,6 +267,7 @@ def seed_initial_data(db: Session) -> None:
         ),
         WeeklyMaterial(
             id=uuid.UUID("55555555-5555-4555-8555-555555555503"),
+            institution_id=DEFAULT_INSTITUTION_ID,
             week_id=WEEK_IDS[1],
             grade_level="SD-5",
             title="Birrul Walidain & Merawat Kebersihan Lingkungan Saung",
@@ -232,6 +276,7 @@ def seed_initial_data(db: Session) -> None:
         ),
         WeeklyMaterial(
             id=uuid.UUID("55555555-5555-4555-8555-555555555504"),
+            institution_id=DEFAULT_INSTITUTION_ID,
             week_id=WEEK_IDS[1],
             grade_level="SMP-7",
             title="Etika Pergaulan Islami & Komitmen Tilawah Harian",

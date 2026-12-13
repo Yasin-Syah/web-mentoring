@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import load_omr_layout
 from app.core.database import get_db
-from app.core.security import require_roles
+from app.core.security import require_roles, resolve_institution_id
 from app.models.orm import (
     AcademicWeek,
     AiJob,
@@ -36,9 +36,19 @@ from app.schemas.mentoring import (
 router = APIRouter(prefix="/mentor", tags=["Mentor"])
 
 
-def _resolve_mentor_group(db: Session, current_user: User, group_id: uuid.UUID | None) -> MentoringGroup:
+def _resolve_mentor_group(
+    db: Session,
+    current_user: User,
+    inst_id: uuid.UUID,
+    group_id: uuid.UUID | None,
+) -> MentoringGroup:
     if group_id is not None:
-        group = db.scalar(select(MentoringGroup).where(MentoringGroup.id == group_id))
+        group = db.scalar(
+            select(MentoringGroup).where(
+                MentoringGroup.id == group_id,
+                MentoringGroup.institution_id == inst_id,
+            )
+        )
         if group is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Kelompok tidak ditemukan")
         if current_user.role == "mentor" and group.mentor_id != current_user.id:
@@ -46,9 +56,18 @@ def _resolve_mentor_group(db: Session, current_user: User, group_id: uuid.UUID |
         return group
 
     if current_user.role == "mentor":
-        group = db.scalar(select(MentoringGroup).where(MentoringGroup.mentor_id == current_user.id))
+        group = db.scalar(
+            select(MentoringGroup).where(
+                MentoringGroup.mentor_id == current_user.id,
+                MentoringGroup.institution_id == inst_id,
+            )
+        )
     else:
-        group = db.scalar(select(MentoringGroup).order_by(MentoringGroup.grade_level.asc()))
+        group = db.scalar(
+            select(MentoringGroup)
+            .where(MentoringGroup.institution_id == inst_id)
+            .order_by(MentoringGroup.grade_level.asc(), MentoringGroup.name.asc())
+        )
 
     if group is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Kelompok mentoring tidak ditemukan")
@@ -58,9 +77,14 @@ def _resolve_mentor_group(db: Session, current_user: User, group_id: uuid.UUID |
 @router.get("/weeks", response_model=list[WeekOut])
 def get_mentor_weeks(
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles("mentor", "admin_sekolah")),
+    _: User = Depends(require_roles("mentor", "admin_sekolah", "master_admin")),
+    inst_id: uuid.UUID = Depends(resolve_institution_id),
 ) -> list[WeekOut]:
-    weeks = db.scalars(select(AcademicWeek).order_by(AcademicWeek.week_number.asc())).all()
+    weeks = db.scalars(
+        select(AcademicWeek)
+        .where(AcademicWeek.institution_id == inst_id)
+        .order_by(AcademicWeek.academic_year.desc(), AcademicWeek.week_number.asc())
+    ).all()
     return [WeekOut.model_validate(w) for w in weeks]
 
 
@@ -69,13 +93,19 @@ def get_mentor_session(
     week_id: uuid.UUID,
     group_id: uuid.UUID | None = Query(default=None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles("mentor", "admin_sekolah")),
+    current_user: User = Depends(require_roles("mentor", "admin_sekolah", "master_admin")),
+    inst_id: uuid.UUID = Depends(resolve_institution_id),
 ) -> MentorSessionDetailOut:
-    week = db.scalar(select(AcademicWeek).where(AcademicWeek.id == week_id))
+    week = db.scalar(
+        select(AcademicWeek).where(
+            AcademicWeek.id == week_id,
+            AcademicWeek.institution_id == inst_id,
+        )
+    )
     if week is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pekan akademik tidak ditemukan")
 
-    group = _resolve_mentor_group(db, current_user, group_id)
+    group = _resolve_mentor_group(db, current_user, inst_id, group_id)
     mentor_user = db.scalar(select(User).where(User.id == group.mentor_id)) if group.mentor_id else None
 
     students = db.scalars(
@@ -86,7 +116,11 @@ def get_mentor_session(
 
     material = db.scalar(
         select(WeeklyMaterial)
-        .where(WeeklyMaterial.week_id == week.id, WeeklyMaterial.grade_level == group.grade_level)
+        .where(
+            WeeklyMaterial.institution_id == inst_id,
+            WeeklyMaterial.week_id == week.id,
+            WeeklyMaterial.grade_level == group.grade_level,
+        )
         .order_by(WeeklyMaterial.created_at.desc())
     )
 
@@ -288,13 +322,19 @@ def upsert_mentor_attendance(
     payload: MentorAttendanceUpdate,
     group_id: uuid.UUID | None = Query(default=None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles("mentor", "admin_sekolah")),
+    current_user: User = Depends(require_roles("mentor", "admin_sekolah", "master_admin")),
+    inst_id: uuid.UUID = Depends(resolve_institution_id),
 ) -> dict:
-    week = db.scalar(select(AcademicWeek).where(AcademicWeek.id == week_id))
+    week = db.scalar(
+        select(AcademicWeek).where(
+            AcademicWeek.id == week_id,
+            AcademicWeek.institution_id == inst_id,
+        )
+    )
     if week is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pekan akademik tidak ditemukan")
 
-    group = _resolve_mentor_group(db, current_user, group_id)
+    group = _resolve_mentor_group(db, current_user, inst_id, group_id)
     session = db.scalar(
         select(MentoringSession).where(
             MentoringSession.group_id == group.id,

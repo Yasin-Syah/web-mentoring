@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings, load_omr_layout
 from app.core.database import SessionLocal, get_db
-from app.core.security import require_roles
+from app.core.security import require_roles, resolve_institution_id, resolve_optional_institution_id
 from app.pipelines.bi_etl import sync_dw
 from app.pipelines.cv_omr.pipeline import run_omr_pipeline
 from app.pipelines.dl_forecast.inference import run_dl_forecast_for_dw
@@ -232,13 +232,25 @@ async def submit_omr_job(
     week_id: uuid.UUID = Form(...),
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles("mentor", "admin_sekolah")),
+    current_user: User = Depends(require_roles("mentor", "admin_sekolah", "master_admin")),
+    inst_id: uuid.UUID = Depends(resolve_institution_id),
 ) -> JobAcceptedResponse:
-    student = db.scalar(select(Student).where(Student.id == student_id, Student.is_active.is_(True)))
+    student = db.scalar(
+        select(Student).where(
+            Student.id == student_id,
+            Student.institution_id == inst_id,
+            Student.is_active.is_(True),
+        )
+    )
     if student is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Siswa tidak ditemukan")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Peserta tidak ditemukan")
 
-    week = db.scalar(select(AcademicWeek).where(AcademicWeek.id == week_id))
+    week = db.scalar(
+        select(AcademicWeek).where(
+            AcademicWeek.id == week_id,
+            AcademicWeek.institution_id == inst_id,
+        )
+    )
     if week is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pekan akademik tidak ditemukan")
 
@@ -305,18 +317,38 @@ async def submit_nlp_job(
     raw_text: Optional[str] = Form(default=None),
     audio_file: Optional[UploadFile] = File(default=None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles("mentor", "admin_sekolah")),
+    current_user: User = Depends(require_roles("mentor", "admin_sekolah", "master_admin")),
+    inst_id: uuid.UUID = Depends(resolve_institution_id),
 ) -> JobAcceptedResponse:
-    week = db.scalar(select(AcademicWeek).where(AcademicWeek.id == week_id))
+    week = db.scalar(
+        select(AcademicWeek).where(
+            AcademicWeek.id == week_id,
+            AcademicWeek.institution_id == inst_id,
+        )
+    )
     if week is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pekan akademik tidak ditemukan")
 
     if group_id is not None:
-        group = db.scalar(select(MentoringGroup).where(MentoringGroup.id == group_id))
+        group = db.scalar(
+            select(MentoringGroup).where(
+                MentoringGroup.id == group_id,
+                MentoringGroup.institution_id == inst_id,
+            )
+        )
     elif current_user.role == "mentor":
-        group = db.scalar(select(MentoringGroup).where(MentoringGroup.mentor_id == current_user.id))
+        group = db.scalar(
+            select(MentoringGroup).where(
+                MentoringGroup.mentor_id == current_user.id,
+                MentoringGroup.institution_id == inst_id,
+            )
+        )
     else:
-        group = db.scalar(select(MentoringGroup).order_by(MentoringGroup.grade_level.asc()))
+        group = db.scalar(
+            select(MentoringGroup)
+            .where(MentoringGroup.institution_id == inst_id)
+            .order_by(MentoringGroup.grade_level.asc())
+        )
 
     if group is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Kelompok mentoring tidak ditemukan")
@@ -398,7 +430,7 @@ async def submit_nlp_job(
 def get_job_status(
     job_id: uuid.UUID,
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles("mentor", "admin_sekolah")),
+    _: User = Depends(require_roles("mentor", "admin_sekolah", "master_admin")),
 ) -> JobStatusOut:
     job = db.scalar(select(AiJob).where(AiJob.id == job_id))
     if job is None:
@@ -442,7 +474,7 @@ def _run_dl_predict_task(job_id: uuid.UUID) -> None:
 def submit_dl_predict_job(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles("admin_sekolah", "mentor")),
+    current_user: User = Depends(require_roles("admin_sekolah", "mentor", "master_admin")),
 ) -> JobAcceptedResponse:
     ref_id = current_user.id
     job = AiJob(
@@ -473,11 +505,16 @@ def verify_omr_submission(
     payload: OmrVerifyRequest,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles("mentor", "admin_sekolah")),
+    _: User = Depends(require_roles("mentor", "admin_sekolah", "master_admin")),
+    inst_id: Optional[uuid.UUID] = Depends(resolve_optional_institution_id),
 ) -> dict:
     submission = db.scalar(select(YaumiyahSubmission).where(YaumiyahSubmission.id == submission_id))
     if submission is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission tidak ditemukan")
+    if inst_id is not None:
+        st_inst = db.scalar(select(Student.institution_id).where(Student.id == submission.student_id))
+        if st_inst != inst_id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Bukan data instansi Anda")
 
     items_by_code = {item.code: item for item in db.scalars(select(YaumiyahItem)).all()}
     verified_cells: list[dict] = []
@@ -524,11 +561,16 @@ def verify_nlp_session(
     payload: NlpVerifyRequest,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles("mentor", "admin_sekolah")),
+    _: User = Depends(require_roles("mentor", "admin_sekolah", "master_admin")),
+    inst_id: Optional[uuid.UUID] = Depends(resolve_optional_institution_id),
 ) -> dict:
     session = db.scalar(select(MentoringSession).where(MentoringSession.id == session_id))
     if session is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sesi mentoring tidak ditemukan")
+    if inst_id is not None:
+        grp_inst = db.scalar(select(MentoringGroup.institution_id).where(MentoringGroup.id == session.group_id))
+        if grp_inst != inst_id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Bukan data instansi Anda")
 
     latest_job = db.scalar(
         select(AiJob)

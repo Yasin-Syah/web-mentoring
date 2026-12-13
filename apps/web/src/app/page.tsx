@@ -18,6 +18,10 @@ export default function HomePage() {
       router.replace("/login");
       return;
     }
+    if (user.role === "master_admin") {
+      router.replace("/master");
+      return;
+    }
     if (user.role === "admin_sekolah") {
       router.replace("/admin");
       return;

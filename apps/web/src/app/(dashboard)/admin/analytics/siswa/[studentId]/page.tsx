@@ -63,7 +63,7 @@ export default function StudentAnalyticsDetailPage() {
   const params = useParams<{ studentId: string }>();
   const studentId = params.studentId;
   const router = useRouter();
-  const { user, isLoading, logout } = useAuth();
+  const { user, activeInstitution, isLoading, logout } = useAuth();
 
   const [detail, setDetail] = useState<StudentAnalyticsDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -75,12 +75,16 @@ export default function StudentAnalyticsDetailPage() {
       router.replace("/login");
       return;
     }
+    if (user.role === "master_admin" && !activeInstitution) {
+      router.replace("/master");
+      return;
+    }
     setLoading(true);
     fetchStudentAnalytics(studentId)
       .then(setDetail)
       .catch((err) => setErrorMsg(err instanceof Error ? err.message : "Gagal memuat profil siswa"))
       .finally(() => setLoading(false));
-  }, [isLoading, user, router, studentId]);
+  }, [isLoading, user, activeInstitution, router, studentId]);
 
   const chartData = useMemo(() => {
     if (!detail) return [];

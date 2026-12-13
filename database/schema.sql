@@ -4,11 +4,22 @@ CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 -- 1. SCHEMA PUBLIC (OLTP - WEB FULL-STACK & ASYNC AI)
 -- =========================================================
 
-CREATE TYPE user_role AS ENUM ('admin_sekolah', 'mentor', 'wali_siswa');
+CREATE TYPE user_role AS ENUM ('master_admin', 'admin_sekolah', 'mentor', 'wali_siswa');
+CREATE TYPE institution_type AS ENUM ('sd', 'smp', 'sma', 'sekolah_terpadu', 'kampus', 'umum');
 CREATE TYPE job_status AS ENUM ('queued', 'processing', 'needs_review', 'verified', 'failed');
 CREATE TYPE cell_status AS ENUM ('done', 'missed', 'ambiguous');
 CREATE TYPE attendance_type AS ENUM ('hadir', 'izin', 'sakit', 'alpa');
 CREATE TYPE sentiment_type AS ENUM ('positif', 'netral', 'butuh_perhatian');
+
+CREATE TABLE institutions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    code VARCHAR(30) UNIQUE NOT NULL,         -- contoh: 'SAP-PWK', 'ITB-SALMAN'
+    name VARCHAR(150) NOT NULL,               -- contoh: 'Sekolah Alam Purwakarta'
+    type institution_type NOT NULL DEFAULT 'sekolah_terpadu',
+    city VARCHAR(80),
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
 
 CREATE TABLE users (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -16,14 +27,16 @@ CREATE TABLE users (
     email VARCHAR(150) UNIQUE NOT NULL,
     password_hash TEXT NOT NULL,
     role user_role NOT NULL,
+    institution_id UUID REFERENCES institutions(id),
     is_active BOOLEAN DEFAULT TRUE,
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
 CREATE TABLE mentoring_groups (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    institution_id UUID REFERENCES institutions(id) NOT NULL,
     name VARCHAR(100) NOT NULL,               -- contoh: "Kelompok Saung Pinus - Kelas 5A"
-    grade_level VARCHAR(20) NOT NULL,         -- contoh: "SD-5", "SMP-7"
+    grade_level VARCHAR(20) NOT NULL,         -- contoh: "SD-5", "SMP-7", "FT-2025"
     mentor_id UUID REFERENCES users(id),
     academic_year VARCHAR(20) NOT NULL,       -- contoh: "2026/2027-Ganjil"
     created_at TIMESTAMPTZ DEFAULT NOW()
@@ -31,26 +44,30 @@ CREATE TABLE mentoring_groups (
 
 CREATE TABLE students (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    nis VARCHAR(30) UNIQUE NOT NULL,
+    institution_id UUID REFERENCES institutions(id) NOT NULL,
+    nis VARCHAR(30) NOT NULL,
     full_name VARCHAR(120) NOT NULL,
     aliases TEXT[] DEFAULT '{}',              -- nama panggilan untuk initial prompt Whisper & NER
     group_id UUID REFERENCES mentoring_groups(id),
     guardian_user_id UUID REFERENCES users(id),
     is_active BOOLEAN DEFAULT TRUE,
-    created_at TIMESTAMPTZ DEFAULT NOW()
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE (institution_id, nis)
 );
 
 CREATE TABLE academic_weeks (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    institution_id UUID REFERENCES institutions(id) NOT NULL,
     academic_year VARCHAR(20) NOT NULL,
     week_number INT NOT NULL,
     start_date DATE NOT NULL,
     end_date DATE NOT NULL,
-    UNIQUE (academic_year, week_number)
+    UNIQUE (institution_id, academic_year, week_number)
 );
 
 CREATE TABLE weekly_materials (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    institution_id UUID REFERENCES institutions(id) NOT NULL,
     week_id UUID REFERENCES academic_weeks(id) ON DELETE CASCADE,
     grade_level VARCHAR(20) NOT NULL,
     title VARCHAR(200) NOT NULL,
@@ -153,9 +170,19 @@ CREATE TABLE ai_evaluation_logs (
 
 CREATE SCHEMA IF NOT EXISTS dw;
 
+CREATE TABLE dw.dim_institution (
+    institution_sk SERIAL PRIMARY KEY,
+    institution_id UUID UNIQUE NOT NULL,
+    code VARCHAR(30) NOT NULL,
+    name VARCHAR(150) NOT NULL,
+    type VARCHAR(30) NOT NULL,
+    city VARCHAR(80)
+);
+
 CREATE TABLE dw.dim_week (
     week_sk SERIAL PRIMARY KEY,
     week_id UUID UNIQUE NOT NULL,
+    institution_id UUID,
     academic_year VARCHAR(20) NOT NULL,
     week_number INT NOT NULL,
     start_date DATE NOT NULL,
@@ -165,12 +192,14 @@ CREATE TABLE dw.dim_week (
 CREATE TABLE dw.dim_mentor (
     mentor_sk SERIAL PRIMARY KEY,
     mentor_id UUID UNIQUE NOT NULL,
+    institution_id UUID,
     full_name VARCHAR(120) NOT NULL
 );
 
 CREATE TABLE dw.dim_material (
     material_sk SERIAL PRIMARY KEY,
     material_id UUID UNIQUE NOT NULL,
+    institution_id UUID,
     grade_level VARCHAR(20) NOT NULL,
     title VARCHAR(200) NOT NULL
 );
@@ -179,6 +208,7 @@ CREATE TABLE dw.dim_material (
 CREATE TABLE dw.dim_student (
     student_sk SERIAL PRIMARY KEY,
     student_id UUID NOT NULL,
+    institution_id UUID,
     nis VARCHAR(30) NOT NULL,
     full_name VARCHAR(120) NOT NULL,
     grade_level VARCHAR(20) NOT NULL,
@@ -190,6 +220,7 @@ CREATE TABLE dw.dim_student (
 
 CREATE TABLE dw.fact_weekly_mentoring (
     fact_id BIGSERIAL PRIMARY KEY,
+    institution_sk INT REFERENCES dw.dim_institution(institution_sk),
     student_sk INT REFERENCES dw.dim_student(student_sk) NOT NULL,
     mentor_sk INT REFERENCES dw.dim_mentor(mentor_sk) NOT NULL,
     week_sk INT REFERENCES dw.dim_week(week_sk) NOT NULL,

@@ -23,6 +23,8 @@ class YaumiyahStudentSheetData:
     nis: str
     group_name: str
     grade_level: str
+    institution_name: str = "Sekolah Alam Purwakarta"
+    is_campus: bool = False
 
 
 @dataclass(frozen=True)
@@ -124,7 +126,7 @@ def _draw_yaumiyah_page(
     header_x_mm = 29.0
     c.setFillColor(colors.HexColor("#065F46"))
     c.setFont("Helvetica-Bold", 12.5)
-    c.drawString(header_x_mm * mm, to_rl_y(17.0), "SEKOLAH ALAM PURWAKARTA")
+    c.drawString(header_x_mm * mm, to_rl_y(17.0), student.institution_name.upper()[:42])
 
     c.setFillColor(colors.HexColor("#0F172A"))
     c.setFont("Helvetica-Bold", 10.5)
@@ -139,16 +141,19 @@ def _draw_yaumiyah_page(
     c.setLineWidth(0.7)
     c.roundRect(header_x_mm * mm, to_rl_y(meta_top_mm, meta_h_mm), meta_w_mm * mm, meta_h_mm * mm, 2 * mm, fill=1, stroke=1)
 
+    name_label = "Nama Mahasiswa" if student.is_campus else "Nama Siswa"
+    id_label = "NIM" if student.is_campus else "NIS"
+    group_label = "Halaqah" if student.is_campus else "Kelompok"
     c.setFillColor(colors.HexColor("#1E293B"))
     c.setFont("Helvetica-Bold", 8.5)
-    c.drawString((header_x_mm + 3.0) * mm, to_rl_y(meta_top_mm + 5.5), f"Nama Siswa  : {student.student_name}")
+    c.drawString((header_x_mm + 3.0) * mm, to_rl_y(meta_top_mm + 5.5), f"{name_label} : {student.student_name}")
     c.setFont("Helvetica", 8.0)
-    c.drawString((header_x_mm + 3.0) * mm, to_rl_y(meta_top_mm + 11.0), f"NIS               : {student.nis}")
-    c.drawString((header_x_mm + 3.0) * mm, to_rl_y(meta_top_mm + 16.5), f"Kelompok     : {student.group_name} ({student.grade_level})")
+    c.drawString((header_x_mm + 3.0) * mm, to_rl_y(meta_top_mm + 11.0), f"{id_label}         : {student.nis}")
+    c.drawString((header_x_mm + 3.0) * mm, to_rl_y(meta_top_mm + 16.5), f"{group_label}  : {student.group_name} ({student.grade_level})")
     c.drawString(
         (header_x_mm + 3.0) * mm,
         to_rl_y(meta_top_mm + 22.0),
-        f"Pekan / TA   : Pekan {week.week_number} ({week.date_range_label}) • {week.academic_year}",
+        f"Pekan / TA : Pekan {week.week_number} ({week.date_range_label}) • {week.academic_year}",
     )
 
     # 4. Compute 10x7 grid coordinates directly against full A4 page (matching alignment.py 1240x1754 warp)

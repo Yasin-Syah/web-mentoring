@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { BookOpenCheck, Eye, EyeOff, Loader2, Lock, Mail, Trees } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { ApiError, PublicAccount, fetchPublicAccounts } from "@/lib/api";
@@ -18,6 +18,7 @@ export default function LoginPage() {
 
   const [accounts, setAccounts] = useState<PublicAccount[]>([]);
   const [loadingAccounts, setLoadingAccounts] = useState(true);
+  const [institutionFilter, setInstitutionFilter] = useState("");
   const passwordInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -36,6 +37,16 @@ export default function LoginPage() {
       active = false;
     };
   }, []);
+
+  const institutionOptions = useMemo(() => {
+    const names = Array.from(new Set(accounts.map((a) => a.institution_name).filter(Boolean)));
+    return names;
+  }, [accounts]);
+
+  const filteredAccounts = useMemo(() => {
+    if (!institutionFilter) return accounts;
+    return accounts.filter((a) => a.institution_name === institutionFilter);
+  }, [accounts, institutionFilter]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -89,7 +100,7 @@ export default function LoginPage() {
             </div>
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-200">
-                Sekolah Alam Purwakarta
+                Platform Pembinaan Islami
               </p>
               <h1 className="text-xl font-bold tracking-tight text-white">
                 Portal Mentoring Islami
@@ -97,7 +108,7 @@ export default function LoginPage() {
             </div>
           </div>
           <p className="mt-3 text-sm leading-relaxed text-emerald-100/95">
-            Sistem Pendampingan &amp; Pemantauan Mentoring Islami
+            Sistem Pendampingan &amp; Pemantauan Mentoring Sekolah &amp; Kampus
           </p>
         </div>
 
@@ -116,7 +127,7 @@ export default function LoginPage() {
 
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-stone-700" htmlFor="email">
-              Email Sekolah
+              Email Akun
             </label>
             <div className="relative">
               <Mail className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-stone-400" />
@@ -129,7 +140,7 @@ export default function LoginPage() {
                   setEmail(e.target.value);
                   setSelectedHint(null);
                 }}
-                placeholder="nama@sekolahalampurwakarta.sch.id"
+                placeholder="nama@instansi.sch.id"
                 className="w-full rounded-xl border border-stone-200 bg-stone-50/40 py-2.5 pl-10 pr-3.5 text-sm text-stone-900 outline-none transition focus:border-emerald-700 focus:bg-white focus:ring-2 focus:ring-emerald-100"
               />
             </div>
@@ -172,10 +183,27 @@ export default function LoginPage() {
           </button>
 
           {(loadingAccounts || accounts.length > 0) && (
-            <div className="border-t border-stone-100 pt-4">
-              <p className="mb-2.5 text-[11px] font-semibold uppercase tracking-wider text-stone-400">
-                Akun Terdaftar
-              </p>
+            <div className="space-y-2.5 border-t border-stone-100 pt-4">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-400">
+                  Akun Terdaftar
+                </p>
+                {institutionOptions.length > 1 && (
+                  <select
+                    value={institutionFilter}
+                    onChange={(e) => setInstitutionFilter(e.target.value)}
+                    aria-label="Filter Sekolah atau Kampus"
+                    className="max-w-[190px] rounded-lg border border-stone-200 bg-stone-50 px-2 py-1 text-[11px] font-medium text-stone-700 outline-none focus:border-emerald-700"
+                  >
+                    <option value="">Semua Sekolah &amp; Kampus</option>
+                    {institutionOptions.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
 
               {loadingAccounts ? (
                 <div className="flex items-center gap-2 rounded-xl border border-stone-200 bg-stone-50/70 px-3.5 py-2.5 text-xs text-stone-500">
@@ -184,7 +212,7 @@ export default function LoginPage() {
                 </div>
               ) : (
                 <div className="grid max-h-60 grid-cols-1 gap-2 overflow-y-auto pr-0.5">
-                  {accounts.map((acc) => {
+                  {filteredAccounts.map((acc) => {
                     const isSelected = email.trim().toLowerCase() === acc.email.toLowerCase();
                     return (
                       <button
@@ -199,9 +227,14 @@ export default function LoginPage() {
                         }`}
                       >
                         <div className="min-w-0">
-                          <p className="truncate text-xs font-semibold text-stone-800">
-                            {acc.group_label}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="truncate text-xs font-semibold text-stone-800">
+                              {acc.group_label}
+                            </p>
+                            <span className="rounded-full bg-emerald-100/80 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                              {acc.institution_name}
+                            </span>
+                          </div>
                           <p className="truncate text-[11px] font-medium text-stone-600">
                             {acc.full_name}
                           </p>

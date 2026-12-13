@@ -120,7 +120,7 @@ function SimplePercentTooltip({
 }
 
 export default function AdminAnalyticsPage() {
-  const { user, isLoading, logout } = useAuth();
+  const { user, activeInstitution, isLoading, logout } = useAuth();
   const router = useRouter();
 
   const [weekId, setWeekId] = useState("");
@@ -168,12 +168,16 @@ export default function AdminAnalyticsPage() {
       router.replace("/login");
       return;
     }
-    if (user.role !== "admin_sekolah") {
+    if (user.role === "master_admin" && !activeInstitution) {
+      router.replace("/master");
+      return;
+    }
+    if (user.role !== "admin_sekolah" && user.role !== "master_admin") {
       router.replace("/mentor/sesi/44444444-4444-4444-8444-444444444401");
       return;
     }
     void loadAnalytics();
-  }, [isLoading, user, router, loadAnalytics]);
+  }, [isLoading, user, activeInstitution, router, loadAnalytics]);
 
   const handleRefreshAll = async () => {
     setRefreshingAll(true);

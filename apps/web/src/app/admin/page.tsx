@@ -30,11 +30,12 @@ import {
 } from "@/lib/api";
 import { AdminHeader } from "@/components/AdminHeader";
 import { useAuth } from "@/lib/auth";
-import { getJobStatusBadgeClass, getJobStatusLabel } from "@/lib/uiLabels";
+import { getInstitutionTerms, getJobStatusBadgeClass, getJobStatusLabel } from "@/lib/uiLabels";
 
 export default function AdminDashboardPage() {
-  const { user, isLoading, logout } = useAuth();
+  const { user, activeInstitution, isLoading, logout } = useAuth();
   const router = useRouter();
+  const terms = getInstitutionTerms(activeInstitution?.type);
 
   const [weeks, setWeeks] = useState<AcademicWeek[]>([]);
   const [materials, setMaterials] = useState<WeeklyMaterial[]>([]);
@@ -64,7 +65,11 @@ export default function AdminDashboardPage() {
       router.replace("/login");
       return;
     }
-    if (user.role !== "admin_sekolah") {
+    if (user.role === "master_admin" && !activeInstitution) {
+      router.replace("/master");
+      return;
+    }
+    if (user.role !== "admin_sekolah" && user.role !== "master_admin") {
       router.replace("/mentor/sesi/44444444-4444-4444-8444-444444444401");
       return;
     }
@@ -88,15 +93,18 @@ export default function AdminDashboardPage() {
         }
         if (gRes[0]) {
           setPdfGroupId(gRes[0].id);
+          setGradeLevel(gRes[0].grade_level);
+        } else if (activeInstitution?.type === "kampus") {
+          setGradeLevel("FT-2025");
         }
       } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : "Gagal memuat data pengelolaan sekolah");
+        setErrorMsg(err instanceof Error ? err.message : "Gagal memuat data pengelolaan");
       } finally {
         setLoadingData(false);
       }
     };
     loadAll();
-  }, [user, isLoading, router]);
+  }, [user, activeInstitution, isLoading, router]);
 
   const handleCreateMaterial = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -178,20 +186,11 @@ export default function AdminDashboardPage() {
   }
 
   const selectedPdfGroup = groups.find((g) => g.id === pdfGroupId);
-  const gradeOptions = Array.from(
-    new Set([
-      ...groups.map((g) => g.grade_level),
-      "SD-1",
-      "SD-2",
-      "SD-3",
-      "SD-4",
-      "SD-5",
-      "SD-6",
-      "SMP-7",
-      "SMP-8",
-      "SMP-9",
-    ]),
-  );
+  const presetGrades =
+    activeInstitution?.type === "kampus"
+      ? ["FT-2025", "FEB-2025", "FMIPA-2025", "FKIP-2025", "UMUM"]
+      : ["SD-1", "SD-2", "SD-3", "SD-4", "SD-5", "SD-6", "SMP-7", "SMP-8", "SMP-9"];
+  const gradeOptions = Array.from(new Set([...groups.map((g) => g.grade_level), ...presetGrades]));
 
   return (
     <div className="min-h-screen bg-[#FAF8F5] pb-14">
@@ -363,7 +362,7 @@ export default function AdminDashboardPage() {
                 </div>
                 <div>
                   <label className="mb-1.5 block text-xs font-semibold text-stone-700">
-                    Jenjang
+                    {terms.gradeLabel}
                   </label>
                   <select
                     value={gradeLevel}

@@ -1,13 +1,25 @@
 export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://localhost:8000";
 
-export type UserRole = "admin_sekolah" | "mentor" | "wali_siswa";
+export type UserRole = "master_admin" | "admin_sekolah" | "mentor" | "wali_siswa";
+
+export type InstitutionType = "sd" | "smp" | "sma" | "sekolah_terpadu" | "kampus" | "umum";
+
+export interface InstitutionBrief {
+  id: string;
+  code: string;
+  name: string;
+  type: InstitutionType | string;
+  city?: string | null;
+}
 
 export interface AuthUser {
   id: string;
   full_name: string;
   email: string;
   role: UserRole;
+  institution_id?: string | null;
+  institution?: InstitutionBrief | null;
 }
 
 export interface LoginResponse {
@@ -170,6 +182,28 @@ export function getStoredToken(): string | null {
   return localStorage.getItem("mentoring_token");
 }
 
+const ACTIVE_INST_KEY = "mentoring_active_institution";
+
+export function getStoredActiveInstitution(): InstitutionBrief | null {
+  if (typeof window === "undefined") return null;
+  const raw = localStorage.getItem(ACTIVE_INST_KEY);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as InstitutionBrief;
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredActiveInstitution(inst: InstitutionBrief | null): void {
+  if (typeof window === "undefined") return;
+  if (!inst) {
+    localStorage.removeItem(ACTIVE_INST_KEY);
+  } else {
+    localStorage.setItem(ACTIVE_INST_KEY, JSON.stringify(inst));
+  }
+}
+
 async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
@@ -179,6 +213,10 @@ async function apiRequest<T>(
   const headers = new Headers(options.headers);
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
+  }
+  const activeInst = getStoredActiveInstitution();
+  if (activeInst?.id && !headers.has("X-Institution-Id")) {
+    headers.set("X-Institution-Id", activeInst.id);
   }
   if (!(options.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -219,11 +257,130 @@ export interface PublicAccount {
   email: string;
   role: UserRole;
   group_label: string;
+  institution_id?: string | null;
+  institution_name: string;
+  institution_type?: string | null;
 }
 
 export async function fetchPublicAccounts(): Promise<PublicAccount[]> {
   return apiRequest<PublicAccount[]>("/api/v1/auth/accounts", {
     cache: "no-store",
+  });
+}
+
+export async function createAdminWeek(payload: {
+  academic_year: string;
+  week_number: number;
+  start_date: string;
+  end_date: string;
+}): Promise<AcademicWeek> {
+  return apiRequest<AcademicWeek>("/api/v1/admin/weeks", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface InstitutionSummary extends InstitutionBrief {
+  is_active: boolean;
+  created_at: string;
+  admin_count: number;
+  mentor_count: number;
+  group_count: number;
+  student_count: number;
+}
+
+export interface MasterAdminUser {
+  id: string;
+  full_name: string;
+  email: string;
+  role: string;
+  is_active: boolean;
+  created_at: string;
+  institution_id?: string | null;
+  institution_name?: string | null;
+  institution_code?: string | null;
+  institution_type?: string | null;
+}
+
+export interface MasterOverviewResponse {
+  total_institutions: number;
+  active_institutions: number;
+  total_schools: number;
+  total_campuses: number;
+  total_admins: number;
+  total_mentors: number;
+  total_groups: number;
+  total_students: number;
+  institutions: InstitutionSummary[];
+}
+
+export async function fetchMasterOverview(): Promise<MasterOverviewResponse> {
+  return apiRequest<MasterOverviewResponse>("/api/v1/master/overview");
+}
+
+export async function fetchMasterInstitutions(): Promise<InstitutionSummary[]> {
+  return apiRequest<InstitutionSummary[]>("/api/v1/master/institutions");
+}
+
+export async function createMasterInstitution(payload: {
+  code: string;
+  name: string;
+  type: InstitutionType;
+  city?: string | null;
+  academic_year?: string;
+}): Promise<InstitutionSummary> {
+  return apiRequest<InstitutionSummary>("/api/v1/master/institutions", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateMasterInstitution(
+  institutionId: string,
+  payload: {
+    code?: string;
+    name?: string;
+    type?: InstitutionType;
+    city?: string | null;
+    is_active?: boolean;
+  },
+): Promise<InstitutionSummary> {
+  return apiRequest<InstitutionSummary>(`/api/v1/master/institutions/${institutionId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchMasterAdmins(institutionId?: string): Promise<MasterAdminUser[]> {
+  const qs = institutionId ? `?institution_id=${encodeURIComponent(institutionId)}` : "";
+  return apiRequest<MasterAdminUser[]>(`/api/v1/master/admins${qs}`);
+}
+
+export async function createMasterAdmin(payload: {
+  institution_id: string;
+  full_name: string;
+  email: string;
+  password: string;
+}): Promise<MasterAdminUser> {
+  return apiRequest<MasterAdminUser>("/api/v1/master/admins", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateMasterAdmin(
+  adminId: string,
+  payload: {
+    institution_id?: string;
+    full_name?: string;
+    email?: string;
+    password?: string;
+    is_active?: boolean;
+  },
+): Promise<MasterAdminUser> {
+  return apiRequest<MasterAdminUser>(`/api/v1/master/admins/${adminId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
   });
 }
 
@@ -278,8 +435,12 @@ export async function fetchAdminGroups(): Promise<MentoringGroup[]> {
 
 export async function downloadPdfBlob(path: string, filename: string): Promise<void> {
   const token = getStoredToken();
+  const activeInst = getStoredActiveInstitution();
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (activeInst?.id) headers["X-Institution-Id"] = activeInst.id;
   const res = await fetch(`${API_BASE_URL}${path}`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    headers,
   });
   if (!res.ok) {
     throw new ApiError(`Gagal mengunduh PDF (${res.status})`, res.status);

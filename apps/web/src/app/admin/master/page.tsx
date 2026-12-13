@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  Calendar,
   CheckCircle2,
   Eye,
   EyeOff,
@@ -19,24 +20,28 @@ import {
   X,
 } from "lucide-react";
 import {
+  AcademicWeek,
   AdminMentor,
   AdminStudent,
   MentoringGroup,
   createAdminGroup,
   createAdminMentor,
   createAdminStudent,
+  createAdminWeek,
   deleteAdminGroup,
   fetchAdminGroups,
   fetchAdminMentors,
   fetchAdminStudents,
+  fetchWeeks,
   updateAdminGroup,
   updateAdminMentor,
   updateAdminStudent,
 } from "@/lib/api";
 import { AdminHeader } from "@/components/AdminHeader";
 import { useAuth } from "@/lib/auth";
+import { getInstitutionTerms } from "@/lib/uiLabels";
 
-type MasterTab = "students" | "groups" | "mentors";
+type MasterTab = "students" | "groups" | "mentors" | "weeks";
 
 const GRADE_PRESETS = [
   "SD-1",
@@ -53,14 +58,25 @@ const GRADE_PRESETS = [
   "SMA-12",
 ];
 
+const CAMPUS_GRADE_PRESETS = ["FT-2025", "FEB-2025", "FMIPA-2025", "FKIP-2025", "UMUM"];
+
 export default function AdminMasterDataPage() {
-  const { user, isLoading, logout } = useAuth();
+  const { user, activeInstitution, isLoading, logout } = useAuth();
   const router = useRouter();
+  const terms = getInstitutionTerms(activeInstitution?.type);
 
   const [activeTab, setActiveTab] = useState<MasterTab>("students");
   const [students, setStudents] = useState<AdminStudent[]>([]);
   const [groups, setGroups] = useState<MentoringGroup[]>([]);
   const [mentors, setMentors] = useState<AdminMentor[]>([]);
+  const [weeks, setWeeks] = useState<AcademicWeek[]>([]);
+
+  // Form pekan akademik baru
+  const [showWeekForm, setShowWeekForm] = useState(false);
+  const [weekAcademicYear, setWeekAcademicYear] = useState("2026/2027-Ganjil");
+  const [weekNumber, setWeekNumber] = useState(5);
+  const [weekStartDate, setWeekStartDate] = useState("2026-08-17");
+  const [weekEndDate, setWeekEndDate] = useState("2026-08-23");
 
   const [loadingData, setLoadingData] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -97,14 +113,21 @@ export default function AdminMasterDataPage() {
   const [showPassword, setShowPassword] = useState(false);
 
   const reloadMasterData = useCallback(async () => {
-    const [mRes, gRes, sRes] = await Promise.all([
+    const [mRes, gRes, sRes, wRes] = await Promise.all([
       fetchAdminMentors(),
       fetchAdminGroups(),
       fetchAdminStudents({ include_inactive: true }),
+      fetchWeeks(),
     ]);
     setMentors(mRes);
     setGroups(gRes);
     setStudents(sRes);
+    setWeeks(wRes);
+    if (wRes.length > 0) {
+      const maxWeek = Math.max(...wRes.map((w) => w.week_number));
+      setWeekNumber(maxWeek + 1);
+      setWeekAcademicYear(wRes[0].academic_year);
+    }
   }, []);
 
   useEffect(() => {
@@ -113,7 +136,11 @@ export default function AdminMasterDataPage() {
       router.replace("/login");
       return;
     }
-    if (user.role !== "admin_sekolah") {
+    if (user.role === "master_admin" && !activeInstitution) {
+      router.replace("/master");
+      return;
+    }
+    if (user.role !== "admin_sekolah" && user.role !== "master_admin") {
       router.replace("/mentor/sesi/44444444-4444-4444-8444-444444444401");
       return;
     }
@@ -123,13 +150,13 @@ export default function AdminMasterDataPage() {
       try {
         await reloadMasterData();
       } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : "Gagal memuat data sekolah");
+        setErrorMsg(err instanceof Error ? err.message : "Gagal memuat data instansi");
       } finally {
         setLoadingData(false);
       }
     };
     init();
-  }, [user, isLoading, router, reloadMasterData]);
+  }, [user, activeInstitution, isLoading, router, reloadMasterData]);
 
   const activeStudentsCount = useMemo(
     () => students.filter((s) => s.is_active).length,
@@ -255,7 +282,7 @@ export default function AdminMasterDataPage() {
     clearFeedback();
     setEditingGroupId(null);
     setGroupName("");
-    setGroupGradeLevel("SD-5");
+    setGroupGradeLevel(activeInstitution?.type === "kampus" ? "FT-2025" : "SD-5");
     setGroupAcademicYear("2026/2027-Ganjil");
     setGroupMentorId(activeMentors[0]?.id ?? "");
     setShowGroupForm(true);
@@ -402,6 +429,27 @@ export default function AdminMasterDataPage() {
     }
   };
 
+  const handleCreateWeek = async (e: React.FormEvent) => {
+    e.preventDefault();
+    clearFeedback();
+    setSaving(true);
+    try {
+      const created = await createAdminWeek({
+        academic_year: weekAcademicYear.trim(),
+        week_number: Number(weekNumber),
+        start_date: weekStartDate,
+        end_date: weekEndDate,
+      });
+      await reloadMasterData();
+      setShowWeekForm(false);
+      setSuccessMsg(`Pekan ${created.week_number} (${created.academic_year}) berhasil ditambahkan.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Gagal menambahkan pekan mentoring");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   if (isLoading || loadingData) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#FAF8F5]">
@@ -423,10 +471,11 @@ export default function AdminMasterDataPage() {
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="text-lg font-bold text-stone-900">
-                Pengaturan Data Sekolah
+                Pengaturan Data {terms.institutionWord}
               </h2>
               <p className="mt-0.5 text-xs text-stone-600">
-                Kelola daftar siswa, pembagian kelas atau kelompok mentoring, dan akun mentor pembina secara langsung.
+                Kelola daftar {terms.participantPlural.toLowerCase()}, pembagian{" "}
+                {terms.groupLabel.toLowerCase()}, akun mentor pembina, dan jadwal pekan secara langsung.
               </p>
             </div>
           </div>
@@ -437,7 +486,7 @@ export default function AdminMasterDataPage() {
                 <GraduationCap className="h-5 w-5" />
               </div>
               <div>
-                <p className="text-xs font-medium text-stone-500">Siswa Aktif</p>
+                <p className="text-xs font-medium text-stone-500">{terms.participant} Aktif</p>
                 <p className="text-xl font-bold text-stone-900">{activeStudentsCount}</p>
               </div>
             </div>
@@ -446,7 +495,7 @@ export default function AdminMasterDataPage() {
                 <Layers className="h-5 w-5" />
               </div>
               <div>
-                <p className="text-xs font-medium text-stone-500">Kelas &amp; Kelompok</p>
+                <p className="text-xs font-medium text-stone-500">{terms.groupLabel}</p>
                 <p className="text-xl font-bold text-stone-900">{groups.length}</p>
               </div>
             </div>
@@ -489,7 +538,7 @@ export default function AdminMasterDataPage() {
             }`}
           >
             <GraduationCap className="h-4 w-4" />
-            Daftar Siswa
+            Daftar {terms.participant}
           </button>
           <button
             type="button"
@@ -504,7 +553,7 @@ export default function AdminMasterDataPage() {
             }`}
           >
             <Layers className="h-4 w-4" />
-            Kelas &amp; Kelompok
+            {terms.groupLabel}
           </button>
           <button
             type="button"
@@ -520,6 +569,21 @@ export default function AdminMasterDataPage() {
           >
             <Users className="h-4 w-4" />
             Daftar Mentor
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              clearFeedback();
+              setActiveTab("weeks");
+            }}
+            className={`flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition sm:flex-initial sm:text-sm ${
+              activeTab === "weeks"
+                ? "bg-emerald-800 text-white shadow-sm"
+                : "text-stone-600 hover:bg-stone-100 hover:text-stone-900"
+            }`}
+          >
+            <Calendar className="h-4 w-4" />
+            Jadwal Pekan
           </button>
         </div>
 
@@ -918,7 +982,10 @@ export default function AdminMasterDataPage() {
                       className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm text-stone-900 outline-none focus:border-emerald-700"
                     />
                     <datalist id="grade-presets">
-                      {GRADE_PRESETS.map((preset) => (
+                      {(activeInstitution?.type === "kampus"
+                        ? CAMPUS_GRADE_PRESETS
+                        : GRADE_PRESETS
+                      ).map((preset) => (
                         <option key={preset} value={preset} />
                       ))}
                     </datalist>
@@ -1224,6 +1291,132 @@ export default function AdminMasterDataPage() {
               {mentors.length === 0 && (
                 <p className="py-8 text-center text-xs text-stone-400">
                   Belum ada akun mentor terdaftar.
+                </p>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* TAB 4: JADWAL PEKAN */}
+        {activeTab === "weeks" && (
+          <section className="space-y-4 rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h3 className="text-base font-bold text-stone-900">Jadwal Pekan Mentoring</h3>
+                <p className="text-xs text-stone-500">
+                  Tambahkan pekan mentoring baru sesuai kalender akademik {terms.institutionWord.toLowerCase()}.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  clearFeedback();
+                  setShowWeekForm((prev) => !prev);
+                }}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-800 px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-900"
+              >
+                <Plus className="h-4 w-4" />
+                Tambah Pekan
+              </button>
+            </div>
+
+            {showWeekForm && (
+              <form
+                onSubmit={handleCreateWeek}
+                className="space-y-4 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4"
+              >
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-stone-700">
+                      Tahun Ajaran / Semester
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={weekAcademicYear}
+                      onChange={(e) => setWeekAcademicYear(e.target.value)}
+                      className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-emerald-700"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-stone-700">
+                      Nomor Pekan
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={53}
+                      required
+                      value={weekNumber}
+                      onChange={(e) => setWeekNumber(Number(e.target.value))}
+                      className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-emerald-700"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-stone-700">
+                      Tanggal Mulai
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={weekStartDate}
+                      onChange={(e) => setWeekStartDate(e.target.value)}
+                      className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-emerald-700"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-stone-700">
+                      Tanggal Selesai
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={weekEndDate}
+                      onChange={(e) => setWeekEndDate(e.target.value)}
+                      className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-emerald-700"
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowWeekForm(false)}
+                    className="rounded-xl border border-stone-200 bg-white px-4 py-2 text-xs font-semibold text-stone-700"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-800 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-emerald-900 disabled:opacity-60"
+                  >
+                    {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    Simpan Pekan
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {weeks.map((wk) => (
+                <div
+                  key={wk.id}
+                  className="rounded-xl border border-stone-200 bg-stone-50/50 p-3.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold text-stone-900">Pekan {wk.week_number}</span>
+                    <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+                      {wk.academic_year}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-xs text-stone-600">
+                    {wk.start_date} s.d. {wk.end_date}
+                  </p>
+                </div>
+              ))}
+              {weeks.length === 0 && (
+                <p className="col-span-full py-6 text-center text-xs text-stone-400">
+                  Belum ada jadwal pekan mentoring.
                 </p>
               )}
             </div>

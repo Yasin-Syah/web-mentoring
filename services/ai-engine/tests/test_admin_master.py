@@ -206,8 +206,11 @@ def test_public_accounts_reflects_updates_and_case_insensitive_login(client: Tes
     accounts_before = client.get("/api/v1/auth/accounts")
     assert accounts_before.status_code == 200, accounts_before.text
     rows_before = accounts_before.json()
-    assert rows_before[0]["role"] == "admin_sekolah"
-    assert rows_before[0]["group_label"] == "Admin Sekolah"
+    assert rows_before[0]["role"] == "master_admin"
+    assert any(
+        r["role"] == "admin_sekolah" and r["group_label"] == "Admin Sekolah"
+        for r in rows_before
+    )
 
     # Case-insensitive login check for existing mentor created in previous test
     mixed_login = client.post(

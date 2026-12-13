@@ -30,7 +30,10 @@ JSONVariant = JSONB().with_variant(JSON(), "sqlite")
 TextArrayVariant = ARRAY(Text()).with_variant(JSON(), "sqlite")
 
 UserRoleEnum = Enum(
-    "admin_sekolah", "mentor", "wali_siswa", name="user_role", create_type=False
+    "master_admin", "admin_sekolah", "mentor", "wali_siswa", name="user_role", create_type=False
+).with_variant(String(30), "sqlite")
+InstitutionTypeEnum = Enum(
+    "sd", "smp", "sma", "sekolah_terpadu", "kampus", "umum", name="institution_type", create_type=False
 ).with_variant(String(30), "sqlite")
 JobStatusEnum = Enum(
     "queued", "processing", "needs_review", "verified", "failed", name="job_status", create_type=False
@@ -46,6 +49,18 @@ SentimentEnum = Enum(
 ).with_variant(String(30), "sqlite")
 
 
+class Institution(Base):
+    __tablename__ = "institutions"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    code: Mapped[str] = mapped_column(String(30), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    type: Mapped[str] = mapped_column(InstitutionTypeEnum, default="sekolah_terpadu", nullable=False)
+    city: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class User(Base):
     __tablename__ = "users"
 
@@ -54,14 +69,22 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(150), unique=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     role: Mapped[str] = mapped_column(UserRoleEnum, nullable=False)
+    institution_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("institutions.id"), nullable=True
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    institution: Mapped[Optional["Institution"]] = relationship("Institution", foreign_keys=[institution_id])
 
 
 class MentoringGroup(Base):
     __tablename__ = "mentoring_groups"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    institution_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("institutions.id"), nullable=False
+    )
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     grade_level: Mapped[str] = mapped_column(String(20), nullable=False)
     mentor_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id"), nullable=True)
@@ -74,9 +97,13 @@ class MentoringGroup(Base):
 
 class Student(Base):
     __tablename__ = "students"
+    __table_args__ = (UniqueConstraint("institution_id", "nis", name="uq_students_institution_nis"),)
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    nis: Mapped[str] = mapped_column(String(30), unique=True, nullable=False)
+    institution_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("institutions.id"), nullable=False
+    )
+    nis: Mapped[str] = mapped_column(String(30), nullable=False)
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
     aliases: Mapped[list[str]] = mapped_column(TextArrayVariant, default=list)
     group_id: Mapped[Optional[uuid.UUID]] = mapped_column(
@@ -93,9 +120,14 @@ class Student(Base):
 
 class AcademicWeek(Base):
     __tablename__ = "academic_weeks"
-    __table_args__ = (UniqueConstraint("academic_year", "week_number", name="uq_academic_week_year_num"),)
+    __table_args__ = (
+        UniqueConstraint("institution_id", "academic_year", "week_number", name="uq_academic_weeks_inst_year_num"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    institution_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("institutions.id"), nullable=False
+    )
     academic_year: Mapped[str] = mapped_column(String(20), nullable=False)
     week_number: Mapped[int] = mapped_column(Integer, nullable=False)
     start_date: Mapped[date] = mapped_column(Date, nullable=False)
@@ -106,6 +138,9 @@ class WeeklyMaterial(Base):
     __tablename__ = "weekly_materials"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    institution_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("institutions.id"), nullable=False
+    )
     week_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("academic_weeks.id", ondelete="CASCADE"), nullable=False
     )

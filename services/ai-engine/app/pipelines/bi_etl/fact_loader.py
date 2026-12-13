@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.dw_orm import (
+    DimInstitution,
     DimMaterial,
     DimMentor,
     DimStudent,
@@ -32,6 +33,9 @@ def load_weekly_facts(db: Session) -> dict[str, int]:
     """Load ONLY mentor-verified Yaumiyah & Progress data into dw.fact_weekly_mentoring."""
     now = datetime.now(timezone.utc)
 
+    dim_institutions = {
+        di.institution_id: di for di in db.scalars(select(DimInstitution)).all()
+    }
     dim_students = {
         ds.student_id: ds
         for ds in db.scalars(select(DimStudent).where(DimStudent.is_current.is_(True))).all()
@@ -120,9 +124,11 @@ def load_weekly_facts(db: Session) -> dict[str, int]:
             )
             .order_by(FactWeeklyMentoring.fact_id.desc())
         )
+        dim_inst = dim_institutions.get(st_obj.institution_id)
         if existing_fact is None:
             db.add(
                 FactWeeklyMentoring(
+                    institution_sk=dim_inst.institution_sk if dim_inst else None,
                     student_sk=dim_st.student_sk,
                     mentor_sk=dim_mentor.mentor_sk,
                     week_sk=dim_wk.week_sk,
@@ -137,6 +143,7 @@ def load_weekly_facts(db: Session) -> dict[str, int]:
                 )
             )
         else:
+            existing_fact.institution_sk = dim_inst.institution_sk if dim_inst else None
             existing_fact.mentor_sk = dim_mentor.mentor_sk
             existing_fact.material_sk = dim_mat.material_sk if dim_mat else None
             existing_fact.yaumiyah_completion_pct = yaumiyah_pct

@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.security import require_roles
+from app.core.security import require_roles, resolve_optional_institution_id
 from app.models.dw_orm import (
     DimMaterial,
     DimMentor,
@@ -35,7 +35,7 @@ router = APIRouter(tags=["BI Analytics & ETL"])
 @router.post("/etl/sync-dw")
 def trigger_dw_sync(
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles("admin_sekolah", "mentor")),
+    _: User = Depends(require_roles("admin_sekolah", "mentor", "master_admin")),
 ) -> dict[str, Any]:
     counts = sync_dw(db)
     return {"status": "ok", "synced": counts}
@@ -44,8 +44,12 @@ def trigger_dw_sync(
 def _resolve_target_weeks(
     db: Session,
     week_id: Optional[uuid.UUID],
+    inst_id: Optional[uuid.UUID] = None,
 ) -> tuple[DimWeek | None, DimWeek | None, list[DimWeek]]:
-    weeks = db.scalars(select(DimWeek).order_by(DimWeek.week_number.asc())).all()
+    stmt = select(DimWeek)
+    if inst_id is not None:
+        stmt = stmt.where(DimWeek.institution_id == inst_id)
+    weeks = db.scalars(stmt.order_by(DimWeek.academic_year.desc(), DimWeek.week_number.asc())).all()
     if not weeks:
         return None, None, []
 
@@ -54,8 +58,12 @@ def _resolve_target_weeks(
         if target is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pekan tidak ditemukan di Data Warehouse")
     else:
-        # Prefer latest week that has fact rows
-        fact_week_sks = set(db.scalars(select(FactWeeklyMentoring.week_sk)).all())
+        fact_stmt = select(FactWeeklyMentoring.week_sk).join(
+            DimStudent, FactWeeklyMentoring.student_sk == DimStudent.student_sk
+        )
+        if inst_id is not None:
+            fact_stmt = fact_stmt.where(DimStudent.institution_id == inst_id)
+        fact_week_sks = set(db.scalars(fact_stmt).all())
         weeks_with_facts = [w for w in weeks if w.week_sk in fact_week_sks]
         target = weeks_with_facts[-1] if weeks_with_facts else weeks[-1]
 
@@ -69,6 +77,7 @@ def _query_facts_for_week(
     week_sk: int,
     grade_level: Optional[str],
     group_name: Optional[str],
+    inst_id: Optional[uuid.UUID] = None,
 ):
     stmt = (
         select(FactWeeklyMentoring, DimStudent, DimMentor, DimWeek)
@@ -77,6 +86,8 @@ def _query_facts_for_week(
         .join(DimWeek, FactWeeklyMentoring.week_sk == DimWeek.week_sk)
         .where(FactWeeklyMentoring.week_sk == week_sk)
     )
+    if inst_id is not None:
+        stmt = stmt.where(DimStudent.institution_id == inst_id)
     if grade_level:
         stmt = stmt.where(DimStudent.grade_level == grade_level)
     if group_name:
@@ -89,12 +100,15 @@ def _compute_mentor_attendance_pct(
     week_id: uuid.UUID,
     grade_level: Optional[str],
     group_name: Optional[str],
+    inst_id: Optional[uuid.UUID] = None,
 ) -> float:
     stmt = (
         select(MentoringSession, MentoringGroup)
         .join(MentoringGroup, MentoringSession.group_id == MentoringGroup.id)
         .where(MentoringSession.week_id == week_id)
     )
+    if inst_id is not None:
+        stmt = stmt.where(MentoringGroup.institution_id == inst_id)
     if grade_level:
         stmt = stmt.where(MentoringGroup.grade_level == grade_level)
     if group_name:
@@ -122,10 +136,14 @@ def get_analytics_overview(
     grade_level: Optional[str] = Query(default=None),
     group_name: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles("admin_sekolah", "mentor")),
+    _: User = Depends(require_roles("admin_sekolah", "mentor", "master_admin")),
+    inst_id: Optional[uuid.UUID] = Depends(resolve_optional_institution_id),
 ) -> dict[str, Any]:
-    target_week, prev_week, all_weeks = _resolve_target_weeks(db, week_id)
-    all_students = db.scalars(select(DimStudent).where(DimStudent.is_current.is_(True))).all()
+    target_week, prev_week, all_weeks = _resolve_target_weeks(db, week_id, inst_id)
+    st_stmt = select(DimStudent).where(DimStudent.is_current.is_(True))
+    if inst_id is not None:
+        st_stmt = st_stmt.where(DimStudent.institution_id == inst_id)
+    all_students = db.scalars(st_stmt).all()
     grade_levels = sorted({s.grade_level for s in all_students})
     groups = sorted({s.group_name for s in all_students})
 
@@ -146,8 +164,8 @@ def get_analytics_overview(
             "early_warning": [],
         }
 
-    curr_rows = _query_facts_for_week(db, target_week.week_sk, grade_level, group_name)
-    prev_rows = _query_facts_for_week(db, prev_week.week_sk, grade_level, group_name) if prev_week else []
+    curr_rows = _query_facts_for_week(db, target_week.week_sk, grade_level, group_name, inst_id)
+    prev_rows = _query_facts_for_week(db, prev_week.week_sk, grade_level, group_name, inst_id) if prev_week else []
 
     def _agg(rows):
         if not rows:
@@ -164,9 +182,9 @@ def get_analytics_overview(
     curr_y, curr_p, curr_risk = _agg(curr_rows)
     prev_y, prev_p, prev_risk = _agg(prev_rows)
 
-    curr_mentor_att = _compute_mentor_attendance_pct(db, target_week.week_id, grade_level, group_name)
+    curr_mentor_att = _compute_mentor_attendance_pct(db, target_week.week_id, grade_level, group_name, inst_id)
     prev_mentor_att = (
-        _compute_mentor_attendance_pct(db, prev_week.week_id, grade_level, group_name)
+        _compute_mentor_attendance_pct(db, prev_week.week_id, grade_level, group_name, inst_id)
         if prev_week
         else curr_mentor_att
     )
@@ -234,13 +252,14 @@ def get_analytics_quadrant(
     grade_level: Optional[str] = Query(default=None),
     group_name: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles("admin_sekolah", "mentor")),
+    _: User = Depends(require_roles("admin_sekolah", "mentor", "master_admin")),
+    inst_id: Optional[uuid.UUID] = Depends(resolve_optional_institution_id),
 ) -> dict[str, Any]:
-    target_week, _, _ = _resolve_target_weeks(db, week_id)
+    target_week, _, _ = _resolve_target_weeks(db, week_id, inst_id)
     if target_week is None:
         return {"week_number": None, "points": []}
 
-    rows = _query_facts_for_week(db, target_week.week_sk, grade_level, group_name)
+    rows = _query_facts_for_week(db, target_week.week_sk, grade_level, group_name, inst_id)
     points: list[dict[str, Any]] = []
     for fact, dim_st, dim_mentor, _ in rows:
         comp_score = fact.comprehension_score if fact.comprehension_score is not None else 3
@@ -277,7 +296,8 @@ def get_analytics_trends(
     grade_level: Optional[str] = Query(default=None),
     group_name: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles("admin_sekolah", "mentor")),
+    _: User = Depends(require_roles("admin_sekolah", "mentor", "master_admin")),
+    inst_id: Optional[uuid.UUID] = Depends(resolve_optional_institution_id),
 ) -> dict[str, Any]:
     stmt = (
         select(FactWeeklyMentoring, DimStudent, DimWeek)
@@ -285,6 +305,8 @@ def get_analytics_trends(
         .join(DimWeek, FactWeeklyMentoring.week_sk == DimWeek.week_sk)
         .order_by(DimWeek.week_number.asc())
     )
+    if inst_id is not None:
+        stmt = stmt.where(DimStudent.institution_id == inst_id)
     if grade_level:
         stmt = stmt.where(DimStudent.grade_level == grade_level)
     if group_name:
@@ -313,7 +335,7 @@ def get_analytics_trends(
         )
 
     # Category breakdown from verified yaumiyah_details (filtered by week_id/grade/group)
-    target_week, _, _ = _resolve_target_weeks(db, week_id)
+    target_week, _, _ = _resolve_target_weeks(db, week_id, inst_id)
     cat_stmt = (
         select(YaumiyahDetail, YaumiyahItem, YaumiyahSubmission, Student, MentoringGroup)
         .join(YaumiyahItem, YaumiyahDetail.item_id == YaumiyahItem.id)
@@ -322,6 +344,8 @@ def get_analytics_trends(
         .join(MentoringGroup, Student.group_id == MentoringGroup.id)
         .where(YaumiyahSubmission.status == "verified")
     )
+    if inst_id is not None:
+        cat_stmt = cat_stmt.where(MentoringGroup.institution_id == inst_id)
     if target_week is not None:
         cat_stmt = cat_stmt.where(YaumiyahSubmission.week_id == target_week.week_id)
     if grade_level:
@@ -363,7 +387,8 @@ def get_analytics_trends(
 def get_student_analytics(
     student_id: uuid.UUID,
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles("admin_sekolah", "mentor")),
+    _: User = Depends(require_roles("admin_sekolah", "mentor", "master_admin")),
+    inst_id: Optional[uuid.UUID] = Depends(resolve_optional_institution_id),
 ) -> dict[str, Any]:
     dim_student = db.scalar(
         select(DimStudent).where(
@@ -371,10 +396,10 @@ def get_student_analytics(
             DimStudent.is_current.is_(True),
         )
     )
-    if dim_student is None:
+    if dim_student is None or (inst_id is not None and dim_student.institution_id != inst_id):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Profil siswa belum tersedia di Data Warehouse",
+            detail="Profil peserta belum tersedia di Data Warehouse",
         )
 
     # Fetch all historical facts across SCD versions for this student_id

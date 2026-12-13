@@ -147,3 +147,47 @@ export function getGuidanceSuggestion(riskCategory?: string | null, studentName?
   return `Pertahankan kebiasaan baik ${nama} dan beri ruang untuk menjadi teman sebaya yang memberi teladan di kelompoknya.`;
 }
 
+export const INSTITUTION_TYPE_LABELS: Record<string, string> = {
+  sd: "SD",
+  smp: "SMP",
+  sma: "SMA",
+  sekolah_terpadu: "Sekolah Terpadu",
+  kampus: "Kampus / Universitas",
+  umum: "Lembaga / Komunitas",
+};
+
+export function getInstitutionTypeLabel(type?: string | null): string {
+  if (!type) return "Sekolah";
+  return INSTITUTION_TYPE_LABELS[type] ?? type;
+}
+
+export interface InstitutionTerms {
+  participant: string;
+  participantPlural: string;
+  idNumber: string;
+  gradeLabel: string;
+  groupLabel: string;
+  institutionWord: string;
+}
+
+export function getInstitutionTerms(type?: string | null): InstitutionTerms {
+  if (type === "kampus") {
+    return {
+      participant: "Mahasiswa",
+      participantPlural: "Mahasiswa",
+      idNumber: "NIM",
+      gradeLabel: "Fakultas / Angkatan",
+      groupLabel: "Halaqah",
+      institutionWord: "Kampus",
+    };
+  }
+  return {
+    participant: "Siswa",
+    participantPlural: "Siswa",
+    idNumber: "NIS",
+    gradeLabel: "Jenjang / Kelas",
+    groupLabel: "Kelompok",
+    institutionWord: "Sekolah",
+  };
+}
+

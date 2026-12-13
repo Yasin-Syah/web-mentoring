@@ -2,11 +2,21 @@
 
 import React, { createContext, useContext, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AuthUser, fetchMe, fetchWeeks, loginRequest } from "@/lib/api";
+import {
+  AuthUser,
+  InstitutionBrief,
+  fetchMe,
+  fetchWeeks,
+  getStoredActiveInstitution,
+  loginRequest,
+  setStoredActiveInstitution,
+} from "@/lib/api";
 
 interface AuthContextValue {
   user: AuthUser | null;
   token: string | null;
+  activeInstitution: InstitutionBrief | null;
+  selectInstitution: (inst: InstitutionBrief | null) => void;
   isLoading: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => void;
@@ -20,11 +30,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [token, setToken] = useState<string | null>(null);
+  const [activeInstitution, setActiveInstitution] = useState<InstitutionBrief | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+
+  const selectInstitution = (inst: InstitutionBrief | null) => {
+    setStoredActiveInstitution(inst);
+    setActiveInstitution(inst);
+  };
 
   useEffect(() => {
     const storedToken = localStorage.getItem("mentoring_token");
     const storedUser = localStorage.getItem("mentoring_user");
+    const storedInst = getStoredActiveInstitution();
     if (!storedToken) {
       setIsLoading(false);
       return;
@@ -33,7 +50,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setToken(storedToken);
     if (storedUser) {
       try {
-        setUser(JSON.parse(storedUser) as AuthUser);
+        const parsed = JSON.parse(storedUser) as AuthUser;
+        setUser(parsed);
+        if (parsed.role === "master_admin") {
+          setActiveInstitution(storedInst);
+        } else {
+          setActiveInstitution(parsed.institution ?? null);
+          setStoredActiveInstitution(parsed.institution ?? null);
+        }
       } catch {
         // ignore invalid json
       }
@@ -43,22 +67,43 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .then((freshUser) => {
         setUser(freshUser);
         localStorage.setItem("mentoring_user", JSON.stringify(freshUser));
+        if (freshUser.role === "master_admin") {
+          setActiveInstitution(getStoredActiveInstitution());
+        } else {
+          setActiveInstitution(freshUser.institution ?? null);
+          setStoredActiveInstitution(freshUser.institution ?? null);
+        }
       })
       .catch(() => {
         localStorage.removeItem("mentoring_token");
         localStorage.removeItem("mentoring_user");
+        setStoredActiveInstitution(null);
         setToken(null);
         setUser(null);
+        setActiveInstitution(null);
       })
       .finally(() => setIsLoading(false));
   }, []);
 
   const login = async (email: string, password: string) => {
+    setStoredActiveInstitution(null);
+    setActiveInstitution(null);
     const res = await loginRequest(email, password);
     localStorage.setItem("mentoring_token", res.access_token);
     localStorage.setItem("mentoring_user", JSON.stringify(res.user));
     setToken(res.access_token);
     setUser(res.user);
+
+    if (res.user.role === "master_admin") {
+      setStoredActiveInstitution(null);
+      setActiveInstitution(null);
+      router.push("/master");
+      return;
+    }
+
+    const userInst = res.user.institution ?? null;
+    setStoredActiveInstitution(userInst);
+    setActiveInstitution(userInst);
 
     if (res.user.role === "admin_sekolah") {
       router.push("/admin");
@@ -77,13 +122,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const logout = () => {
     localStorage.removeItem("mentoring_token");
     localStorage.removeItem("mentoring_user");
+    setStoredActiveInstitution(null);
     setToken(null);
     setUser(null);
+    setActiveInstitution(null);
     router.push("/login");
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, isLoading, login, logout }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        token,
+        activeInstitution,
+        selectInstitution,
+        isLoading,
+        login,
+        logout,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

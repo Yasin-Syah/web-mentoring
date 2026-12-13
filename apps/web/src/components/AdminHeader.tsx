@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BarChart3, ClipboardList, Leaf, LogOut, Users } from "lucide-react";
+import { ArrowLeft, BarChart3, ClipboardList, Leaf, LogOut, Users } from "lucide-react";
+import { useAuth } from "@/lib/auth";
+import { getInstitutionTerms } from "@/lib/uiLabels";
 
 interface AdminHeaderProps {
   userName?: string | null;
@@ -11,9 +13,13 @@ interface AdminHeaderProps {
 
 export function AdminHeader({ userName, onLogout }: AdminHeaderProps) {
   const pathname = usePathname();
+  const { user, activeInstitution } = useAuth();
   const isAnalytics = pathname.startsWith("/admin/analytics");
   const isMaster = pathname.startsWith("/admin/master");
   const isOverview = !isAnalytics && !isMaster;
+
+  const instName = activeInstitution?.name || "Sekolah Alam Purwakarta";
+  const terms = getInstitutionTerms(activeInstitution?.type);
 
   return (
     <header className="sticky top-0 z-30 border-b border-stone-200 bg-white/95 backdrop-blur-sm">
@@ -24,11 +30,23 @@ export function AdminHeader({ userName, onLogout }: AdminHeaderProps) {
               <Leaf className="h-5 w-5" />
             </div>
             <div>
-              <h1 className="text-base font-bold leading-tight text-stone-900 sm:text-lg">
-                Mentoring Islami
-              </h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-base font-bold leading-tight text-stone-900 sm:text-lg">
+                  Mentoring Islami
+                </h1>
+                {user?.role === "master_admin" && (
+                  <Link
+                    href="/master"
+                    className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 ring-1 ring-emerald-200 transition hover:bg-emerald-100"
+                  >
+                    <ArrowLeft className="h-3 w-3" />
+                    Pusat Master
+                  </Link>
+                )}
+              </div>
               <p className="text-xs text-stone-500">
-                Sekolah Alam Purwakarta{userName ? ` • ${userName}` : ""}
+                {instName}
+                {userName ? ` • ${userName}` : ""}
               </p>
             </div>
           </div>
@@ -65,7 +83,7 @@ export function AdminHeader({ userName, onLogout }: AdminHeaderProps) {
               }`}
             >
               <Users className="h-4 w-4 shrink-0" />
-              Data Sekolah
+              Data {terms.institutionWord}
             </Link>
             <Link
               href="/admin/analytics"
@@ -93,4 +111,3 @@ export function AdminHeader({ userName, onLogout }: AdminHeaderProps) {
     </header>
   );
 }
-

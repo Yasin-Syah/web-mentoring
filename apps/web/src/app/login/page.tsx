@@ -5,6 +5,8 @@ import { BookOpenCheck, Eye, EyeOff, Loader2, Lock, Mail, Trees } from "lucide-r
 import { useAuth } from "@/lib/auth";
 import { ApiError, PublicAccount, fetchPublicAccounts } from "@/lib/api";
 
+const DEFAULT_TEST_PASSWORD = "password123";
+
 export default function LoginPage() {
   const { login } = useAuth();
   const [email, setEmail] = useState("");
@@ -52,12 +54,29 @@ export default function LoginPage() {
     }
   };
 
-  const handleSelectAccount = (acc: PublicAccount) => {
+  const handleSelectAccount = async (acc: PublicAccount) => {
     setEmail(acc.email);
-    setPassword("");
+    setPassword(DEFAULT_TEST_PASSWORD);
     setError(null);
-    setSelectedHint(`Email terisi untuk ${acc.full_name}. Silakan masukkan kata sandi lalu klik Masuk.`);
-    passwordInputRef.current?.focus();
+    setSelectedHint(null);
+    setSubmitting(true);
+    try {
+      await login(acc.email, DEFAULT_TEST_PASSWORD);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setPassword("");
+        setSelectedHint(
+          "Akun ini menggunakan kata sandi khusus. Silakan masukkan kata sandinya lalu klik Masuk.",
+        );
+        passwordInputRef.current?.focus();
+      } else if (err instanceof ApiError) {
+        setError(err.message);
+      } else {
+        setError("Belum dapat terhubung ke server sekolah. Silakan coba beberapa saat lagi.");
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (

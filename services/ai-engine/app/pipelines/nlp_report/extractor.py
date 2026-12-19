@@ -12,6 +12,7 @@ from app.pipelines.nlp_report.schemas import (
     SessionExtractionResult,
     StudentProgressExtraction,
 )
+from app.pipelines.nlp_report.transcriber import _post_gemini_with_fallback
 
 _ABSENT_PATTERNS: list[tuple[AttendanceType, tuple[str, ...]]] = [
     (AttendanceType.SAKIT, ("sakit", "demam", "dirawat", "kurang sehat", "flu")),
@@ -172,24 +173,14 @@ def _call_gemini(
     if "gemini-2.5-flash-lite" not in candidates:
         candidates.append("gemini-2.5-flash-lite")
 
-    last_exc: Exception | None = None
-    for candidate in candidates:
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{candidate}:generateContent?key={api_key}"
-        )
-        resp = httpx.post(url, json=body, timeout=45.0)
-        if resp.status_code == 404 and candidate != candidates[-1]:
-            last_exc = httpx.HTTPStatusError("404 Not Found", request=resp.request, response=resp)
-            continue
-        resp.raise_for_status()
-        data = resp.json()
-        text = data["candidates"][0]["content"]["parts"][0]["text"]
-        return _parse_json_payload(text)
-
-    if last_exc is not None:
-        raise last_exc
-    raise RuntimeError("Tidak ada model Gemini yang tersedia")
+    data, _ = _post_gemini_with_fallback(
+        candidates=candidates,
+        api_key=api_key,
+        body=body,
+        timeout=45.0,
+    )
+    text = data["candidates"][0]["content"]["parts"][0]["text"]
+    return _parse_json_payload(text)
 
 
 def _call_openai(system_prompt: str, user_prompt: str, api_key: str) -> dict[str, Any]:

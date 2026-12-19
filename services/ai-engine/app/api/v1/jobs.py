@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from pathlib import Path
+import re
 from typing import Optional
 import uuid
 
@@ -46,6 +47,15 @@ from app.schemas.jobs import (
 router = APIRouter(tags=["Async AI Jobs"])
 
 
+def _sanitize_error_message(exc: Exception) -> str:
+    raw = str(exc)
+    cleaned = re.sub(r"([?&]key=)[^&\s'\"]+", r"\1[REDACTED]", raw)
+    cleaned = re.sub(r"AIza[0-9A-Za-z_-]{15,}", "[REDACTED]", cleaned)
+    if "Service Unavailable" in cleaned and "sedang sibuk" not in cleaned:
+        return "Layanan pemrosesan AI sedang sibuk sementara. Silakan kirim ulang dalam beberapa detik."
+    return cleaned
+
+
 def _run_omr_pipeline_task(job_id: uuid.UUID, submission_id: uuid.UUID) -> None:
     """Phase 2 CV OMR background task: release DB connection during CV inference."""
     with SessionLocal() as db:
@@ -65,7 +75,7 @@ def _run_omr_pipeline_task(job_id: uuid.UUID, submission_id: uuid.UUID) -> None:
     try:
         pipeline_out = run_omr_pipeline(image_url)
     except Exception as exc:
-        error_msg = str(exc)
+        error_msg = _sanitize_error_message(exc)
 
     with SessionLocal() as db:
         job = db.scalar(select(AiJob).where(AiJob.id == job_id))
@@ -155,7 +165,7 @@ def _run_nlp_pipeline_task(job_id: uuid.UUID, session_id: uuid.UUID) -> None:
             raw_text=raw_text,
         )
     except Exception as exc:
-        error_msg = str(exc)
+        error_msg = _sanitize_error_message(exc)
 
     with SessionLocal() as db:
         job = db.scalar(select(AiJob).where(AiJob.id == job_id))
@@ -221,7 +231,7 @@ def _run_nlp_pipeline_task(job_id: uuid.UUID, session_id: uuid.UUID) -> None:
 
 
 @router.get("/omr/layout")
-def get_omr_layout(_: User = Depends(require_roles("admin_sekolah", "mentor"))) -> dict:
+def get_omr_layout(_: User = Depends(require_roles("admin_sekolah", "mentor", "master_admin"))) -> dict:
     return load_omr_layout()
 
 
@@ -459,7 +469,7 @@ def _run_dl_predict_task(job_id: uuid.UUID) -> None:
             dl_out = run_dl_forecast_for_dw(db)
         except Exception as exc:
             job.status = "failed"
-            job.error_message = str(exc)
+            job.error_message = _sanitize_error_message(exc)
             job.finished_at = datetime.now(timezone.utc)
             db.commit()
             return

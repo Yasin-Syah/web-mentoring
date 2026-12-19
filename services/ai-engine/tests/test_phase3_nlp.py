@@ -320,3 +320,118 @@ def test_collective_comprehension_with_attitude_exception() -> None:
         assert (by_sid[sid].comprehension_score or 0) >= 4
         assert by_sid[sid].sentiment.value == "positif"
         assert by_sid[sid].mentioned_in_report is True
+
+
+def test_gemini_transcribe_503_retries_falls_back_and_uses_header_auth(monkeypatch, tmp_path: Path) -> None:
+    import httpx
+    from app.pipelines.nlp_report import transcriber
+
+    audio_file = tmp_path / "voice.webm"
+    audio_file.write_bytes(b"fake-audio-bytes")
+    dummy_key = "AIzaDummySecretKey1234567890"
+    calls: list[tuple[str, dict]] = []
+
+    monkeypatch.setattr(transcriber.time, "sleep", lambda _: None)
+
+    def fake_post(url: str, headers=None, json=None, timeout=None):
+        calls.append((url, headers or {}))
+        if "gemini-2.5-flash:" in url:
+            return httpx.Response(503, json={"error": {"message": "overloaded"}})
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {"content": {"parts": [{"text": "Semua siswa hadir dan bersemangat."}]}}
+                ]
+            },
+        )
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+
+    result = transcriber._transcribe_with_gemini(
+        audio_path=audio_file,
+        initial_prompt="Konteks mentoring",
+        api_key=dummy_key,
+        model_name="gemini-2.5-flash",
+    )
+
+    assert result["transcript"] == "Semua siswa hadir dan bersemangat."
+    assert result["model_size"] == "gemini:gemini-2.5-flash-lite"
+    assert len(calls) == 3  # 2 retries on gemini-2.5-flash + 1 success on lite
+    for url, headers in calls:
+        assert "key=" not in url
+        assert headers.get("x-goog-api-key") == dummy_key
+
+
+def test_gemini_transcribe_all_503_hides_api_key(monkeypatch, tmp_path: Path) -> None:
+    import httpx
+    from app.pipelines.nlp_report import transcriber
+
+    audio_file = tmp_path / "voice.webm"
+    audio_file.write_bytes(b"fake-audio-bytes")
+    dummy_key = "AIzaDummySecretKey1234567890"
+
+    monkeypatch.setattr(transcriber.time, "sleep", lambda _: None)
+    monkeypatch.setattr(
+        httpx,
+        "post",
+        lambda url, headers=None, json=None, timeout=None: httpx.Response(503),
+    )
+
+    with pytest.raises(RuntimeError) as exc_info:
+        transcriber._transcribe_with_gemini(
+            audio_path=audio_file,
+            initial_prompt="Konteks mentoring",
+            api_key=dummy_key,
+            model_name="gemini-2.5-flash",
+        )
+
+    msg = str(exc_info.value)
+    assert dummy_key not in msg
+    assert "generativelanguage.googleapis.com" not in msg
+    assert "503" in msg
+    assert "tab Teks" in msg
+
+
+def test_gemini_extractor_uses_header_auth_and_fallback(monkeypatch) -> None:
+    import httpx
+    from app.pipelines.nlp_report import extractor, transcriber
+
+    dummy_key = "AIzaDummySecretKey1234567890"
+    calls: list[tuple[str, dict]] = []
+
+    monkeypatch.setattr(transcriber.time, "sleep", lambda _: None)
+
+    def fake_post(url: str, headers=None, json=None, timeout=None):
+        calls.append((url, headers or {}))
+        if "gemini-2.5-flash:" in url:
+            return httpx.Response(503)
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {"text": '{"session_summary": "Baik", "students": []}'}
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+
+    parsed = extractor._call_gemini(
+        system_prompt="sys",
+        user_prompt="usr",
+        api_key=dummy_key,
+        model_name="gemini-2.5-flash",
+    )
+
+    assert parsed["session_summary"] == "Baik"
+    assert len(calls) == 3
+    for url, headers in calls:
+        assert "key=" not in url
+        assert headers.get("x-goog-api-key") == dummy_key

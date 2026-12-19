@@ -6,6 +6,7 @@ os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 import base64
 from functools import lru_cache
 from pathlib import Path
+import time
 from typing import Any, Sequence
 import wave
 
@@ -82,6 +83,94 @@ _AUDIO_MIME_BY_SUFFIX: dict[str, str] = {
 }
 
 
+_RETRYABLE_STATUS_CODES: set[int] = {429, 500, 502, 503, 504}
+
+
+def _post_gemini_with_fallback(
+    candidates: list[str],
+    api_key: str,
+    body: dict[str, Any],
+    timeout: float = 60.0,
+) -> tuple[dict[str, Any], str]:
+    """Call Gemini generateContent using header auth with retry and model fallback.
+
+    Sends the API key exclusively via the x-goog-api-key header (never in the URL)
+    so exception strings and logs cannot accidentally leak credentials.
+    """
+    import httpx
+
+    deduped: list[str] = []
+    for item in candidates:
+        name = (item or "").strip()
+        if name and name not in deduped:
+            deduped.append(name)
+    if not deduped:
+        raise RuntimeError("Tidak ada model Gemini yang dikonfigurasi.")
+
+    headers = {
+        "x-goog-api-key": api_key.strip(),
+        "Content-Type": "application/json",
+    }
+
+    last_status: int | None = None
+    last_network_error = False
+
+    for candidate in deduped:
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{candidate}:generateContent"
+        )
+        for attempt in range(2):
+            try:
+                resp = httpx.post(url, headers=headers, json=body, timeout=timeout)
+            except (httpx.TimeoutException, httpx.TransportError):
+                last_network_error = True
+                if attempt == 0:
+                    time.sleep(1.5)
+                    continue
+                break
+
+            if resp.status_code == 200:
+                return resp.json(), candidate
+
+            last_status = resp.status_code
+            if resp.status_code == 404:
+                break
+            if resp.status_code in _RETRYABLE_STATUS_CODES:
+                if attempt == 0:
+                    time.sleep(1.5)
+                    continue
+                break
+            # Non-retryable error (e.g. 400, 401, 403): stop immediately
+            if resp.status_code in {401, 403}:
+                raise RuntimeError(
+                    "Konfigurasi kunci layanan AI tidak valid atau dibatasi. Hubungi admin sistem."
+                )
+            raise RuntimeError(
+                f"Layanan AI suara gagal merespons (HTTP {resp.status_code}). Silakan coba lagi."
+            )
+
+    if last_status in {502, 503, 504} or last_network_error:
+        raise RuntimeError(
+            "Layanan AI suara Google sedang sibuk sementara (503). "
+            "Silakan coba kirim ulang beberapa detik lagi, atau gunakan tab Teks."
+        )
+    if last_status == 429:
+        raise RuntimeError(
+            "Batas sementara layanan AI suara tercapai (429). "
+            "Silakan tunggu sekitar 1 menit lalu kirim ulang, atau gunakan tab Teks."
+        )
+    if last_status in {401, 403}:
+        raise RuntimeError(
+            "Konfigurasi kunci layanan AI tidak valid atau dibatasi. Hubungi admin sistem."
+        )
+    if last_status is not None:
+        raise RuntimeError(
+            f"Layanan AI suara gagal merespons (HTTP {last_status}). Silakan coba lagi."
+        )
+    raise RuntimeError("Layanan AI suara gagal merespons. Silakan coba lagi.")
+
+
 def _transcribe_with_gemini(
     audio_path: str | Path,
     initial_prompt: str,
@@ -89,8 +178,6 @@ def _transcribe_with_gemini(
     model_name: str,
 ) -> dict[str, Any]:
     """Transcribe mentoring voice note via Gemini multimodal generateContent (no local Whisper/ffmpeg needed)."""
-    import httpx
-
     src = Path(audio_path)
     raw_bytes = src.read_bytes()
     mime_type = _AUDIO_MIME_BY_SUFFIX.get(src.suffix.lower(), "audio/webm")
@@ -132,25 +219,12 @@ def _transcribe_with_gemini(
     if model_name != "gemini-2.5-flash-lite":
         candidates.append("gemini-2.5-flash-lite")
 
-    last_exc: Exception | None = None
-    data: dict[str, Any] = {}
-    used_model = model_name
-    for candidate in candidates:
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{candidate}:generateContent?key={api_key}"
-        )
-        resp = httpx.post(url, json=body, timeout=60.0)
-        if resp.status_code == 404 and candidate != candidates[-1]:
-            last_exc = httpx.HTTPStatusError("404 Not Found", request=resp.request, response=resp)
-            continue
-        resp.raise_for_status()
-        data = resp.json()
-        used_model = candidate
-        break
-    else:
-        if last_exc is not None:
-            raise last_exc
+    data, used_model = _post_gemini_with_fallback(
+        candidates=candidates,
+        api_key=api_key,
+        body=body,
+        timeout=60.0,
+    )
 
     parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
     transcript = " ".join(str(p.get("text", "")).strip() for p in parts if p.get("text")).strip()
@@ -217,12 +291,22 @@ def transcribe_audio(
     """Transcribe audio via Gemini (when GEMINI_API_KEY set), Groq Whisper, or local faster-whisper."""
     settings = get_settings()
     if settings.GEMINI_API_KEY.strip():
-        return _transcribe_with_gemini(
-            audio_path=wav_path,
-            initial_prompt=initial_prompt,
-            api_key=settings.GEMINI_API_KEY.strip(),
-            model_name=settings.GEMINI_ASR_MODEL,
-        )
+        try:
+            return _transcribe_with_gemini(
+                audio_path=wav_path,
+                initial_prompt=initial_prompt,
+                api_key=settings.GEMINI_API_KEY.strip(),
+                model_name=settings.GEMINI_ASR_MODEL,
+            )
+        except Exception:
+            if settings.GROQ_API_KEY.strip():
+                return _transcribe_with_groq(
+                    wav_path=wav_path,
+                    initial_prompt=initial_prompt,
+                    api_key=settings.GROQ_API_KEY.strip(),
+                    model_name=settings.GROQ_WHISPER_MODEL,
+                )
+            raise
 
     if settings.GROQ_API_KEY.strip():
         return _transcribe_with_groq(

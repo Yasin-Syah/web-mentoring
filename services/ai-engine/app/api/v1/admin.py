@@ -1,9 +1,10 @@
+from datetime import date, datetime, timedelta, timezone
 import re
 import uuid
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -14,9 +15,14 @@ from app.models.orm import (
     MentoringGroup,
     MentoringSession,
     Student,
+    StudentWeeklyProgress,
     User,
     WeeklyMaterial,
+    YaumiyahDetail,
+    YaumiyahItem,
+    YaumiyahSubmission,
 )
+from app.pipelines.bi_etl import sync_dw
 from app.schemas.mentoring import (
     AdminStudentOut,
     AttendanceRecordOut,
@@ -725,3 +731,355 @@ def update_student(
         else None
     )
     return _build_student_out(student, group)
+
+
+_SYNTH_ARCHETYPES: list[dict[str, object]] = [
+    {
+        "label": "Konsisten Tinggi",
+        "yaumiyah_pcts": [86, 89, 91, 90, 93, 94],
+        "wajib_pcts": [95, 97, 97, 97, 100, 100],
+        "sunnah_pcts": [71, 71, 86, 86, 86, 100],
+        "quran_pcts": [79, 86, 86, 86, 93, 93],
+        "akhlak_pcts": [86, 86, 93, 93, 93, 93],
+        "comp_scores": [5, 5, 5, 5, 5, 5],
+        "attendance": ["hadir", "hadir", "hadir", "hadir", "hadir", "hadir"],
+        "sentiment": "positif",
+        "notes": "Istiqamah dalam ibadah harian dan menjadi teladan bagi teman sekelompok.",
+    },
+    {
+        "label": "Progresif Menanjak",
+        "yaumiyah_pcts": [63, 70, 76, 81, 86, 90],
+        "wajib_pcts": [77, 83, 86, 91, 94, 97],
+        "sunnah_pcts": [29, 43, 57, 71, 71, 86],
+        "quran_pcts": [43, 57, 64, 71, 79, 86],
+        "akhlak_pcts": [64, 71, 79, 86, 93, 93],
+        "comp_scores": [3, 4, 4, 4, 5, 5],
+        "attendance": ["hadir", "hadir", "hadir", "hadir", "hadir", "hadir"],
+        "sentiment": "positif",
+        "notes": "Menunjukkan peningkatan konsisten pada shalat wajib, tilawah, dan keaktifan diskusi.",
+    },
+    {
+        "label": "Teoretis / Perlu Pembiasaan",
+        "yaumiyah_pcts": [64, 62, 60, 58, 57, 56],
+        "wajib_pcts": [74, 71, 69, 69, 66, 66],
+        "sunnah_pcts": [29, 29, 29, 29, 14, 14],
+        "quran_pcts": [43, 43, 43, 36, 36, 36],
+        "akhlak_pcts": [71, 64, 64, 64, 64, 64],
+        "comp_scores": [4, 4, 5, 4, 5, 5],
+        "attendance": ["hadir", "hadir", "hadir", "hadir", "hadir", "hadir"],
+        "sentiment": "netral",
+        "notes": "Sangat paham materi di saung, perlu pengingat rutin agar konsisten mengamalkan di rumah.",
+    },
+    {
+        "label": "Praktisi / Perlu Penguatan Materi",
+        "yaumiyah_pcts": [78, 80, 82, 83, 84, 85],
+        "wajib_pcts": [89, 91, 91, 94, 94, 94],
+        "sunnah_pcts": [57, 57, 71, 71, 71, 71],
+        "quran_pcts": [64, 71, 71, 71, 79, 79],
+        "akhlak_pcts": [79, 79, 86, 86, 86, 86],
+        "comp_scores": [2, 3, 3, 2, 3, 3],
+        "attendance": ["hadir", "hadir", "hadir", "hadir", "hadir", "hadir"],
+        "sentiment": "netral",
+        "notes": "Rajin beribadah harian, namun perlu pendampingan ulang untuk memahami poin inti materi.",
+    },
+    {
+        "label": "Prioritas Pendampingan",
+        "yaumiyah_pcts": [82, 76, 68, 58, 49, 41],
+        "wajib_pcts": [89, 83, 74, 63, 54, 46],
+        "sunnah_pcts": [57, 43, 29, 29, 14, 14],
+        "quran_pcts": [71, 64, 57, 43, 36, 29],
+        "akhlak_pcts": [79, 71, 64, 57, 50, 43],
+        "comp_scores": [4, 4, 3, 3, 2, 2],
+        "attendance": ["hadir", "hadir", "hadir", "hadir", "izin", "sakit"],
+        "sentiment": "butuh_perhatian",
+        "notes": "Terjadi penurunan amalan berturut-turut dalam beberapa pekan. Perlu bincang hangat & koordinasi orang tua.",
+    },
+]
+
+_SYNTH_MATERIALS: list[tuple[str, str]] = [
+    ("Adab Menjaga Shalat Lima Waktu", "Membiasakan shalat di awal waktu dan wudhu yang tertib."),
+    ("Birrul Walidain & Kebersihan Saung", "Mempraktikkan bantuan harian kepada orang tua serta menjaga kebersihan."),
+    ("Etika Berteman & Menjaga Lisan", "Menunjukkan ucapan yang santun serta saling menghormati teman sebaya."),
+    ("Disiplin Tilawah & Murajaah", "Menargetkan tilawah harian dan menjaga hafalan surat pendek."),
+    ("Menjaga Amanah & Kejujuran", "Jujur mengisi lembar mutabaah yaumiyah dan bertanggung jawab atas tugas."),
+    ("Syukur, Sabar, & Peduli Sesama", "Merefleksikan rasa syukur dan membiasakan sikap tolong-menolong."),
+]
+
+
+@router.post("/seed-synthetic-demo")
+def seed_synthetic_demo_data(
+    overwrite: bool = Query(default=True),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("admin_sekolah", "master_admin")),
+    inst_id: uuid.UUID = Depends(resolve_institution_id),
+) -> dict[str, object]:
+    """Seed 6 weeks of verified synthetic mentoring data across 5 archetypes for BI & DL preview."""
+    now = datetime.now(timezone.utc)
+
+    existing_weeks = db.scalars(
+        select(AcademicWeek)
+        .where(AcademicWeek.institution_id == inst_id)
+        .order_by(AcademicWeek.academic_year.desc(), AcademicWeek.week_number.asc())
+    ).all()
+
+    academic_year = existing_weeks[0].academic_year if existing_weeks else "2026/2027-Ganjil"
+    weeks_by_num = {w.week_number: w for w in existing_weeks if w.academic_year == academic_year}
+    last_end = (
+        max(w.end_date for w in weeks_by_num.values())
+        if weeks_by_num
+        else date(2026, 7, 19)
+    )
+    for wk_num in range(1, 7):
+        if wk_num not in weeks_by_num:
+            start_d = last_end + timedelta(days=1)
+            end_d = start_d + timedelta(days=6)
+            last_end = end_d
+            wk = AcademicWeek(
+                institution_id=inst_id,
+                academic_year=academic_year,
+                week_number=wk_num,
+                start_date=start_d,
+                end_date=end_d,
+            )
+            db.add(wk)
+            db.flush()
+            weeks_by_num[wk_num] = wk
+
+    target_weeks = [weeks_by_num[n] for n in range(1, 7)]
+    week_ids = [w.id for w in target_weeks]
+
+    groups = db.scalars(
+        select(MentoringGroup)
+        .where(MentoringGroup.institution_id == inst_id)
+        .order_by(MentoringGroup.grade_level.asc(), MentoringGroup.name.asc())
+    ).all()
+    if not groups:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Belum ada kelompok mentoring pada instansi ini.",
+        )
+
+    students = db.scalars(
+        select(Student)
+        .where(
+            Student.institution_id == inst_id,
+            Student.is_active.is_(True),
+            Student.group_id.is_not(None),
+        )
+        .order_by(Student.group_id.asc(), Student.nis.asc())
+    ).all()
+    if not students:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Belum ada siswa aktif dalam kelompok pada instansi ini.",
+        )
+
+    items = db.scalars(select(YaumiyahItem).order_by(YaumiyahItem.sort_order.asc())).all()
+    if not items:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Master item yaumiyah belum tersedia.",
+        )
+
+    # Ensure weekly materials exist for every group grade level across weeks 1..6
+    existing_mat_keys = {
+        (m.week_id, m.grade_level)
+        for m in db.scalars(
+            select(WeeklyMaterial).where(
+                WeeklyMaterial.institution_id == inst_id,
+                WeeklyMaterial.week_id.in_(week_ids),
+            )
+        ).all()
+    }
+    grade_levels = sorted({g.grade_level for g in groups})
+    for wk_idx, wk in enumerate(target_weeks):
+        mat_title, mat_obj = _SYNTH_MATERIALS[wk_idx % len(_SYNTH_MATERIALS)]
+        for grade in grade_levels:
+            if (wk.id, grade) not in existing_mat_keys:
+                db.add(
+                    WeeklyMaterial(
+                        institution_id=inst_id,
+                        week_id=wk.id,
+                        grade_level=grade,
+                        title=mat_title,
+                        key_objectives=mat_obj,
+                        uploaded_by=current_user.id,
+                    )
+                )
+
+    student_ids = [s.id for s in students]
+    group_ids = [g.id for g in groups]
+
+    existing_subs = {
+        (sub.student_id, sub.week_id): sub
+        for sub in db.scalars(
+            select(YaumiyahSubmission).where(
+                YaumiyahSubmission.student_id.in_(student_ids),
+                YaumiyahSubmission.week_id.in_(week_ids),
+            )
+        ).all()
+    }
+    existing_progs = {
+        (p.student_id, p.week_id): p
+        for p in db.scalars(
+            select(StudentWeeklyProgress).where(
+                StudentWeeklyProgress.student_id.in_(student_ids),
+                StudentWeeklyProgress.week_id.in_(week_ids),
+            )
+        ).all()
+    }
+    existing_sessions = {
+        (sess.group_id, sess.week_id): sess
+        for sess in db.scalars(
+            select(MentoringSession).where(
+                MentoringSession.group_id.in_(group_ids),
+                MentoringSession.week_id.in_(week_ids),
+            )
+        ).all()
+    }
+
+    # Ensure mentoring session exists for each group & week (for mentor attendance KPI)
+    for grp in groups:
+        for wk in target_weeks:
+            sess = existing_sessions.get((grp.id, wk.id))
+            if sess is None:
+                sess = MentoringSession(
+                    group_id=grp.id,
+                    week_id=wk.id,
+                    mentor_id=grp.mentor_id or current_user.id,
+                    session_date=datetime.combine(wk.start_date, datetime.min.time(), tzinfo=timezone.utc)
+                    + timedelta(days=4, hours=8),
+                    location_note="Saung Mentoring",
+                    mentor_present=True,
+                    report_status="verified",
+                )
+                db.add(sess)
+                existing_sessions[(grp.id, wk.id)] = sess
+            elif overwrite:
+                sess.mentor_present = True
+                sess.report_status = "verified"
+
+    # Assign archetypes cyclically within each group so every group has balanced quadrants
+    students_by_group: dict[uuid.UUID, list[Student]] = {}
+    for st in students:
+        if st.group_id is not None:
+            students_by_group.setdefault(st.group_id, []).append(st)
+
+    subs_to_clear_ids: list[uuid.UUID] = []
+    subs_to_populate: list[tuple[YaumiyahSubmission, dict[str, object], int, int]] = []
+    students_seeded = 0
+    submissions_seeded = 0
+
+    for grp in groups:
+        grp_students = students_by_group.get(grp.id, [])
+        for st_idx, st in enumerate(grp_students):
+            archetype = _SYNTH_ARCHETYPES[st_idx % len(_SYNTH_ARCHETYPES)]
+            students_seeded += 1
+            for wk_idx, wk in enumerate(target_weeks):
+                sub = existing_subs.get((st.id, wk.id))
+                if sub is None:
+                    sub = YaumiyahSubmission(
+                        student_id=st.id,
+                        week_id=wk.id,
+                        uploaded_by=current_user.id,
+                        image_url=f"/storage/omr/synth_{st.nis}_w{wk.week_number}.jpg",
+                        status="verified",
+                        verified_at=now,
+                    )
+                    db.add(sub)
+                    subs_to_populate.append((sub, archetype, st_idx, wk_idx))
+                    submissions_seeded += 1
+                elif overwrite:
+                    sub.status = "verified"
+                    sub.verified_at = now
+                    subs_to_clear_ids.append(sub.id)
+                    subs_to_populate.append((sub, archetype, st_idx, wk_idx))
+                    submissions_seeded += 1
+
+                prog = existing_progs.get((st.id, wk.id))
+                att_val = str(archetype["attendance"][wk_idx])  # type: ignore[index]
+                comp_raw = int(archetype["comp_scores"][wk_idx])  # type: ignore[index]
+                comp_val = None if att_val in {"izin", "sakit", "alpa"} else comp_raw
+                sent_val = str(archetype["sentiment"])
+                note_val = str(archetype["notes"])
+                sess = existing_sessions[(grp.id, wk.id)]
+
+                if prog is None:
+                    db.add(
+                        StudentWeeklyProgress(
+                            session_id=sess.id,
+                            student_id=st.id,
+                            week_id=wk.id,
+                            attendance=att_val,
+                            comprehension_score=comp_val,
+                            attitude_notes=note_val,
+                            sentiment=sent_val,
+                            ambiguous_entity=False,
+                            status="verified",
+                            verified_at=now,
+                        )
+                    )
+                elif overwrite:
+                    prog.session_id = sess.id
+                    prog.attendance = att_val
+                    prog.comprehension_score = comp_val
+                    prog.attitude_notes = note_val
+                    prog.sentiment = sent_val
+                    prog.ambiguous_entity = False
+                    prog.status = "verified"
+                    prog.verified_at = now
+
+    db.flush()
+
+    if subs_to_clear_ids:
+        db.execute(delete(YaumiyahDetail).where(YaumiyahDetail.submission_id.in_(subs_to_clear_ids)))
+
+    detail_rows: list[YaumiyahDetail] = []
+    for sub, archetype, st_idx, wk_idx in subs_to_populate:
+        cat_pcts = {
+            "wajib": float(archetype["wajib_pcts"][wk_idx]),  # type: ignore[index]
+            "sunnah": float(archetype["sunnah_pcts"][wk_idx]),  # type: ignore[index]
+            "quran": float(archetype["quran_pcts"][wk_idx]),  # type: ignore[index]
+            "akhlak": float(archetype["akhlak_pcts"][wk_idx]),  # type: ignore[index]
+        }
+        cat_items: dict[str, list[YaumiyahItem]] = {}
+        for item in items:
+            cat_items.setdefault(item.category, []).append(item)
+
+        for cat_key, c_items in cat_items.items():
+            total_cells = len(c_items) * 7
+            pct = cat_pcts.get(cat_key, float(archetype["yaumiyah_pcts"][wk_idx]))  # type: ignore[index]
+            target_done = int(round((pct / 100.0) * total_cells))
+            # Distribute done cells smoothly across days/items using coprime stride
+            cell_idx = 0
+            offset = (st_idx * 3 + wk_idx * 2) % max(total_cells, 1)
+            for item in c_items:
+                for day in range(1, 8):
+                    pos = (cell_idx + offset) % total_cells
+                    cell_status = "done" if pos < target_done else "missed"
+                    detail_rows.append(
+                        YaumiyahDetail(
+                            submission_id=sub.id,
+                            item_id=item.id,
+                            day_of_week=day,
+                            ai_status=cell_status,
+                            ai_confidence=0.96,
+                            final_status=cell_status,
+                        )
+                    )
+                    cell_idx += 1
+
+    db.add_all(detail_rows)
+    db.commit()
+
+    dw_counts = sync_dw(db)
+    return {
+        "status": "ok",
+        "institution_id": str(inst_id),
+        "academic_year": academic_year,
+        "weeks_count": len(target_weeks),
+        "students_seeded": students_seeded,
+        "submissions_seeded": submissions_seeded,
+        "details_seeded": len(detail_rows),
+        "dw_synced": dw_counts,
+    }

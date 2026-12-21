@@ -245,3 +245,42 @@ def test_public_accounts_reflects_updates_and_case_insensitive_login(client: Tes
 
     accounts_after_deactivate = client.get("/api/v1/auth/accounts").json()
     assert all(a["email"] != "yusuf@sekolahalampurwakarta.sch.id" for a in accounts_after_deactivate)
+
+
+def test_seed_synthetic_demo_and_dl_forecast_analytics(client: TestClient) -> None:
+    headers = _login_admin(client)
+
+    seed_resp = client.post("/api/v1/admin/seed-synthetic-demo", headers=headers)
+    assert seed_resp.status_code == 200, seed_resp.text
+    seed_data = seed_resp.json()
+    assert seed_data["weeks_count"] == 6
+    assert seed_data["students_seeded"] == 10
+    assert seed_data["details_seeded"] == 10 * 6 * 70
+
+    # Trigger DL forecast and confirm job completes
+    dl_resp = client.post("/api/v1/jobs/dl-predict", headers=headers)
+    assert dl_resp.status_code == 202, dl_resp.text
+    job_id = dl_resp.json()["job_id"]
+    job_status = client.get(f"/api/v1/jobs/{job_id}", headers=headers)
+    assert job_status.status_code == 200
+    assert job_status.json()["status"] == "verified"
+
+    ov = client.get("/api/v1/analytics/overview", headers=headers).json()
+    assert ov["selected_week"]["week_number"] == 6
+    assert ov["kpis"]["avg_yaumiyah_pct"] > 0
+    assert len(ov["early_warning"]) >= 2
+
+    quad = client.get("/api/v1/analytics/quadrant", headers=headers).json()
+    assert len(quad["points"]) == 10
+    quadrants_seen = {pt["quadrant"] for pt in quad["points"]}
+    assert quadrants_seen == {"Teladan", "Teoretis", "Praktisi", "Prioritas Intervensi"}
+
+    trends = client.get("/api/v1/analytics/trends", headers=headers).json()
+    assert len(trends["weekly_trends"]) == 6
+    assert all(c["completion_pct"] > 0 for c in trends["category_breakdown"])
+
+    risk_student_id = ov["early_warning"][0]["student_id"]
+    st_detail = client.get(f"/api/v1/analytics/students/{risk_student_id}", headers=headers).json()
+    assert len(st_detail["history"]) == 6
+    assert st_detail["forecast"]["predicted_next_week_pct"] is not None
+    assert len(st_detail["forecast"]["attention_weights"]) == 6

@@ -5,12 +5,15 @@ export type UserRole = "master_admin" | "admin_sekolah" | "mentor" | "wali_siswa
 
 export type InstitutionType = "sd" | "smp" | "sma" | "sekolah_terpadu" | "kampus" | "umum";
 
+export type YaumiyahMode = "paper" | "web_daily" | "hybrid";
+
 export interface InstitutionBrief {
   id: string;
   code: string;
   name: string;
   type: InstitutionType | string;
   city?: string | null;
+  yaumiyah_mode?: YaumiyahMode;
 }
 
 export interface AuthUser {
@@ -128,6 +131,7 @@ export interface MentorSessionDetail {
   week: AcademicWeek;
   group: MentoringGroup;
   material: WeeklyMaterial | null;
+  yaumiyah_mode?: YaumiyahMode;
   session_id: string | null;
   mentor_present: boolean;
   location_note: string | null;
@@ -728,6 +732,9 @@ export interface AdminStudent {
   group_name: string | null;
   grade_level: string | null;
   is_active: boolean;
+  guardian_user_id?: string | null;
+  guardian_email?: string | null;
+  guardian_full_name?: string | null;
 }
 
 export async function fetchAdminMentors(): Promise<AdminMentor[]> {
@@ -812,6 +819,8 @@ export async function createAdminStudent(payload: {
   aliases: string[];
   group_id?: string | null;
   is_active?: boolean;
+  account_email?: string | null;
+  account_password?: string | null;
 }): Promise<AdminStudent> {
   return apiRequest<AdminStudent>("/api/v1/admin/students", {
     method: "POST",
@@ -828,10 +837,104 @@ export async function updateAdminStudent(
     group_id?: string | null;
     clear_group?: boolean;
     is_active?: boolean;
+    account_email?: string | null;
+    account_password?: string | null;
   },
 ): Promise<AdminStudent> {
   return apiRequest<AdminStudent>(`/api/v1/admin/students/${studentId}`, {
     method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface InstitutionSettings {
+  institution_id: string;
+  code: string;
+  name: string;
+  type: string;
+  city?: string | null;
+  yaumiyah_mode: YaumiyahMode;
+}
+
+export async function fetchAdminSettings(): Promise<InstitutionSettings> {
+  return apiRequest<InstitutionSettings>("/api/v1/admin/settings");
+}
+
+export async function updateAdminSettings(payload: {
+  yaumiyah_mode: YaumiyahMode;
+}): Promise<InstitutionSettings> {
+  return apiRequest<InstitutionSettings>("/api/v1/admin/settings", {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface YaumiyahItemInfo {
+  code: string;
+  label: string;
+  category: string;
+  sort_order: number;
+}
+
+export interface MyMutabaahResponse {
+  institution: {
+    id: string;
+    name: string;
+    type: string;
+    yaumiyah_mode: YaumiyahMode;
+  };
+  students: StudentInfo[];
+  selected_student_id: string | null;
+  weeks: AcademicWeek[];
+  selected_week: AcademicWeek | null;
+  items: YaumiyahItemInfo[];
+  days: string[];
+  submission_id: string | null;
+  submission_status: "not_submitted" | "needs_review" | "verified" | string;
+  cells: YaumiyahCellItem[];
+}
+
+export async function fetchMyMutabaah(params: {
+  week_id?: string;
+  student_id?: string;
+} = {}): Promise<MyMutabaahResponse> {
+  const qs = new URLSearchParams();
+  if (params.week_id) qs.set("week_id", params.week_id);
+  if (params.student_id) qs.set("student_id", params.student_id);
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return apiRequest<MyMutabaahResponse>(`/api/v1/mutabaah/my${suffix}`);
+}
+
+export async function saveMyDailyMutabaah(payload: {
+  student_id: string;
+  week_id: string;
+  day_index: number;
+  items: Array<{ item_code: string; status: "done" | "missed" }>;
+}): Promise<{
+  submission_id: string;
+  status: string;
+  day_index: number;
+  done_count: number;
+  total_items: number;
+}> {
+  return apiRequest("/api/v1/mutabaah/my/daily", {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function saveMentorDailyMutabaah(payload: {
+  student_id: string;
+  week_id: string;
+  cells: Array<{ item_code: string; day_index: number; final_status: "done" | "missed" }>;
+  auto_verify?: boolean;
+}): Promise<{
+  submission_id: string;
+  status: string;
+  updated_cells: number;
+}> {
+  return apiRequest("/api/v1/mentor/mutabaah/daily", {
+    method: "PUT",
     body: JSON.stringify(payload),
   });
 }

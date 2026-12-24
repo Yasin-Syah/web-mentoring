@@ -57,6 +57,7 @@ class Institution(Base):
     name: Mapped[str] = mapped_column(String(150), nullable=False)
     type: Mapped[str] = mapped_column(InstitutionTypeEnum, default="sekolah_terpadu", nullable=False)
     city: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    yaumiyah_mode: Mapped[str] = mapped_column(String(20), default="paper", nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

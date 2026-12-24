@@ -1,7 +1,7 @@
 from datetime import date, datetime, timezone
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import load_omr_layout
@@ -25,6 +25,7 @@ MASTER_ADMIN_ID = uuid.UUID("11111111-1111-4111-8111-111111111100")
 ADMIN_ID = uuid.UUID("11111111-1111-4111-8111-111111111101")
 MENTOR_SALMAN_ID = uuid.UUID("11111111-1111-4111-8111-111111111102")
 MENTOR_AISYAH_ID = uuid.UUID("11111111-1111-4111-8111-111111111103")
+WALI_FARHAN_ID = uuid.UUID("11111111-1111-4111-8111-111111111104")
 
 GROUP_SD5_ID = uuid.UUID("22222222-2222-4222-8222-222222222201")
 GROUP_SMP7_ID = uuid.UUID("22222222-2222-4222-8222-222222222202")
@@ -88,6 +89,14 @@ def seed_initial_data(db: Session) -> None:
             role="mentor",
             institution_id=DEFAULT_INSTITUTION_ID,
         ),
+        User(
+            id=WALI_FARHAN_ID,
+            full_name="Wali Muhammad Farhan",
+            email="farhan@sekolahalampurwakarta.sch.id",
+            password_hash=pw_hash,
+            role="wali_siswa",
+            institution_id=DEFAULT_INSTITUTION_ID,
+        ),
     ]
     db.add_all(users)
     db.flush()
@@ -121,6 +130,7 @@ def seed_initial_data(db: Session) -> None:
             full_name="Muhammad Farhan Pratama",
             aliases=["Farhan", "Aan"],
             group_id=GROUP_SD5_ID,
+            guardian_user_id=WALI_FARHAN_ID,
         ),
         Student(
             id=uuid.UUID("33333333-3333-4333-8333-333333333302"),
@@ -312,8 +322,20 @@ def seed_initial_data(db: Session) -> None:
     db.commit()
 
 
+def _ensure_sqlite_columns() -> None:
+    if not str(engine.url).startswith("sqlite"):
+        return
+    with engine.begin() as conn:
+        cols = {row[1] for row in conn.execute(text("PRAGMA table_info(institutions)")).fetchall()}
+        if cols and "yaumiyah_mode" not in cols:
+            conn.execute(
+                text("ALTER TABLE institutions ADD COLUMN yaumiyah_mode VARCHAR(20) NOT NULL DEFAULT 'paper'")
+            )
+
+
 def init_dev_sqlite_db() -> None:
     """Create schema and seed local SQLite dev database if needed."""
     Base.metadata.create_all(bind=engine)
+    _ensure_sqlite_columns()
     with SessionLocal() as db:
         seed_initial_data(db)

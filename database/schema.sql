@@ -17,6 +17,7 @@ CREATE TABLE institutions (
     name VARCHAR(150) NOT NULL,               -- contoh: 'Sekolah Alam Purwakarta'
     type institution_type NOT NULL DEFAULT 'sekolah_terpadu',
     city VARCHAR(80),
+    yaumiyah_mode VARCHAR(20) NOT NULL DEFAULT 'paper' CHECK (yaumiyah_mode IN ('paper', 'web_daily', 'hybrid')),
     is_active BOOLEAN DEFAULT TRUE,
     created_at TIMESTAMPTZ DEFAULT NOW()
 );

@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.security import create_access_token, get_current_user, verify_password
-from app.models.orm import Institution, MentoringGroup, User
+from app.models.orm import Institution, MentoringGroup, Student, User
 from app.schemas.auth import (
     InstitutionBriefOut,
     LoginRequest,
@@ -68,7 +68,10 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> LoginResponse
 def list_public_accounts(db: Session = Depends(get_db)) -> list[PublicAccountOut]:
     users = db.scalars(
         select(User)
-        .where(User.is_active.is_(True), User.role.in_(["master_admin", "admin_sekolah", "mentor"]))
+        .where(
+            User.is_active.is_(True),
+            User.role.in_(["master_admin", "admin_sekolah", "mentor", "wali_siswa"]),
+        )
         .order_by(User.full_name.asc())
     ).all()
     institutions_by_id = {
@@ -79,6 +82,11 @@ def list_public_accounts(db: Session = Depends(get_db)) -> list[PublicAccountOut
         .where(MentoringGroup.mentor_id.is_not(None))
         .order_by(MentoringGroup.grade_level.asc(), MentoringGroup.name.asc())
     ).all()
+    guardian_students = db.scalars(
+        select(Student)
+        .where(Student.guardian_user_id.is_not(None), Student.is_active.is_(True))
+        .order_by(Student.full_name.asc())
+    ).all()
 
     grades_by_mentor: dict = {}
     for group in groups:
@@ -88,9 +96,15 @@ def list_public_accounts(db: Session = Depends(get_db)) -> list[PublicAccountOut
             if grade and grade not in existing:
                 existing.append(grade)
 
+    students_by_guardian: dict = {}
+    for st in guardian_students:
+        if st.guardian_user_id is not None:
+            students_by_guardian.setdefault(st.guardian_user_id, []).append(st.full_name)
+
     masters: list[PublicAccountOut] = []
     admins: list[PublicAccountOut] = []
     mentors: list[PublicAccountOut] = []
+    guardians: list[PublicAccountOut] = []
     for account in users:
         if account.role == "master_admin":
             masters.append(
@@ -122,7 +136,7 @@ def list_public_accounts(db: Session = Depends(get_db)) -> list[PublicAccountOut
                     institution_type=inst.type,
                 )
             )
-        else:
+        elif account.role == "mentor":
             grades = grades_by_mentor.get(account.id, [])
             group_label = f"Mentor • {', '.join(grades)}" if grades else "Mentor"
             mentors.append(
@@ -136,8 +150,26 @@ def list_public_accounts(db: Session = Depends(get_db)) -> list[PublicAccountOut
                     institution_type=inst.type,
                 )
             )
+        else:
+            linked_names = students_by_guardian.get(account.id, [])
+            group_label = (
+                f"Siswa/Wali • {', '.join(linked_names[:2])}"
+                if linked_names
+                else "Siswa / Wali"
+            )
+            guardians.append(
+                PublicAccountOut(
+                    full_name=account.full_name,
+                    email=account.email,
+                    role=account.role,
+                    group_label=group_label,
+                    institution_id=inst.id,
+                    institution_name=inst.name,
+                    institution_type=inst.type,
+                )
+            )
 
-    return [*masters, *admins, *mentors]
+    return [*masters, *admins, *mentors, *guardians]
 
 
 @router.get("/me", response_model=UserOut)

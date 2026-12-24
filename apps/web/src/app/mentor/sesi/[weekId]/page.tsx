@@ -7,6 +7,7 @@ import {
   BookOpen,
   Camera,
   CheckCircle2,
+  Circle,
   ClipboardCheck,
   FileText,
   Loader2,
@@ -15,7 +16,9 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Save,
   Send,
+  Sparkles,
   Square,
   Trees,
   Upload,
@@ -27,12 +30,14 @@ import {
   OmrLayoutConfig,
   StudentProgressItem,
   YaumiyahCellItem,
+  YaumiyahMode,
   fetchJobStatus,
   fetchMentorSession,
   fetchOmrLayout,
   fetchWeeks,
   resolveStorageUrl,
   saveMentorAttendance,
+  saveMentorDailyMutabaah,
   submitNlpJob,
   submitOmrJob,
   verifyNlpSession,
@@ -102,7 +107,7 @@ export default function MentorSessionPage() {
   const params = useParams<{ weekId: string }>();
   const weekId = params.weekId;
   const router = useRouter();
-  const { user, isLoading, logout } = useAuth();
+  const { user, activeInstitution, isLoading, logout } = useAuth();
 
   const [activeTab, setActiveTab] = useState<TabKey>("materi");
   const [weeks, setWeeks] = useState<AcademicWeek[]>([]);
@@ -117,7 +122,14 @@ export default function MentorSessionPage() {
   const [locationNote, setLocationNote] = useState("");
   const [savingAttendance, setSavingAttendance] = useState(false);
 
-  // Tab 2: OMR Scan
+  // Tab 2: OMR Scan & Web Daily Mutaba'ah
+  const [tab2InputMode, setTab2InputMode] = useState<"web" | "paper">("web");
+  const [webDailyView, setWebDailyView] = useState<"day" | "matrix">("day");
+  const [selectedDayIdx, setSelectedDayIdx] = useState<number>(() => {
+    const jsDay = new Date().getDay();
+    return jsDay === 0 ? 7 : jsDay;
+  });
+  const [savingWebMutabaah, setSavingWebMutabaah] = useState(false);
   const [selectedStudentId, setSelectedStudentId] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [omrJobId, setOmrJobId] = useState<string | null>(null);
@@ -164,6 +176,13 @@ export default function MentorSessionPage() {
       setWeeks(wList);
       setSessionData(detail);
       setOmrLayout(layout);
+      const effectiveMode: YaumiyahMode =
+        detail.yaumiyah_mode ?? (activeInstitution?.yaumiyah_mode as YaumiyahMode) ?? "paper";
+      if (effectiveMode === "paper") {
+        setTab2InputMode("paper");
+      } else if (effectiveMode === "web_daily") {
+        setTab2InputMode("web");
+      }
       setMentorPresent(detail.mentor_present);
       setLocationNote(detail.location_note || "");
       setActiveSessionId(detail.session_id);
@@ -190,7 +209,7 @@ export default function MentorSessionPage() {
     } finally {
       setLoadingPage(false);
     }
-  }, [weekId]);
+  }, [weekId, activeInstitution?.yaumiyah_mode]);
 
   useEffect(() => {
     if (isLoading) return;
@@ -509,6 +528,89 @@ export default function MentorSessionPage() {
     });
   };
 
+  const setBinaryCell = (itemCode: string, dayIndex: number, nextStatus: "done" | "missed") => {
+    setGridCells((prev) => {
+      const idx = prev.findIndex((c) => c.item_code === itemCode && c.day_index === dayIndex);
+      if (idx === -1) return prev;
+      const copy = [...prev];
+      copy[idx] = { ...copy[idx], final_status: nextStatus };
+      return copy;
+    });
+  };
+
+  const toggleBinaryCell = (itemCode: string, dayIndex: number) => {
+    const current = gridCells.find((c) => c.item_code === itemCode && c.day_index === dayIndex);
+    setBinaryCell(itemCode, dayIndex, current?.final_status === "done" ? "missed" : "done");
+  };
+
+  const markAllSelectedDayDone = () => {
+    if (!omrLayout) return;
+    setGridCells((prev) =>
+      prev.map((c) => (c.day_index === selectedDayIdx ? { ...c, final_status: "done" } : c)),
+    );
+  };
+
+  const handleSaveWebMutabaah = async () => {
+    if (!selectedStudentId || !weekId || !omrLayout || savingWebMutabaah) return;
+    setSavingWebMutabaah(true);
+    setBannerMsg(null);
+    setErrorMsg(null);
+    try {
+      const payloadCells = gridCells.map((c) => ({
+        item_code: c.item_code,
+        day_index: c.day_index,
+        final_status: (c.final_status === "done" ? "done" : "missed") as "done" | "missed",
+      }));
+      const res = await saveMentorDailyMutabaah({
+        student_id: selectedStudentId,
+        week_id: weekId,
+        cells: payloadCells,
+        auto_verify: true,
+      });
+      setActiveSubmissionId(res.submission_id);
+      setOmrJobStatus(res.status);
+      setSessionData((prev) => {
+        if (!prev) return prev;
+        const existingIdx = prev.submissions.findIndex((s) => s.student_id === selectedStudentId);
+        const updatedSub = {
+          id: res.submission_id,
+          student_id: selectedStudentId,
+          week_id: weekId,
+          status: res.status,
+          warped_image_url: null,
+          cells: gridCells.map((c) => ({
+            ...c,
+            final_status: (c.final_status === "done" ? "done" : "missed") as CellStatus,
+          })),
+        };
+        const nextSubs = [...prev.submissions];
+        if (existingIdx >= 0) {
+          nextSubs[existingIdx] = updatedSub;
+        } else {
+          nextSubs.push(updatedSub);
+        }
+        return { ...prev, submissions: nextSubs };
+      });
+      const stName =
+        sessionData?.group.students.find((s) => s.id === selectedStudentId)?.full_name ?? "siswa";
+      setBannerMsg(`Mutaba'ah harian ${stName} berhasil disimpan dan dikonfirmasi.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Gagal menyimpan mutaba'ah harian");
+    } finally {
+      setSavingWebMutabaah(false);
+    }
+  };
+
+  const yaumiyahMode: YaumiyahMode =
+    sessionData?.yaumiyah_mode ?? (activeInstitution?.yaumiyah_mode as YaumiyahMode) ?? "paper";
+  const showWebPanel = yaumiyahMode === "web_daily" || (yaumiyahMode === "hybrid" && tab2InputMode === "web");
+  const tab2Label =
+    yaumiyahMode === "web_daily"
+      ? "2. Mutaba'ah Harian"
+      : yaumiyahMode === "hybrid"
+        ? "2. Mutaba'ah Amalan"
+        : "2. Foto Amalan";
+
   const handleSubmitNlp = async () => {
     if (!sessionData || submittingNlp) return;
     const isAudioMode = nlpInputMode === "audio";
@@ -695,7 +797,7 @@ export default function MentorSessionPage() {
             }`}
           >
             <Camera className="h-4 w-4 shrink-0" />
-            <span className="truncate">2. Foto Amalan</span>
+            <span className="truncate">{tab2Label}</span>
           </button>
           <button
             onClick={() => setActiveTab("nlp")}
@@ -832,106 +934,367 @@ export default function MentorSessionPage() {
           </div>
         )}
 
-        {/* TAB 2: 2. Foto Amalan */}
+        {/* TAB 2: Mutaba'ah Amalan (Web Harian / Foto Kertas) */}
         {activeTab === "omr" && (
           <div className="space-y-4">
-            <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-base font-bold text-stone-900">Unggah Foto Lembar Amalan</h2>
-                  <p className="mt-0.5 text-xs text-stone-500">
-                    Foto lembar mutaba&apos;ah yaumiyah siswa untuk dibaca otomatis.
-                  </p>
-                </div>
-                {omrJobStatus && (
-                  <span
-                    className={`rounded-full border px-3 py-1 text-xs font-semibold ${getJobStatusBadgeClass(omrJobStatus)}`}
-                  >
-                    {getJobStatusLabel(omrJobStatus)}
-                  </span>
-                )}
-              </div>
-
-              {(omrJobStatus === "queued" || omrJobStatus === "processing") && (
-                <div className="mt-3 flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900">
-                  <Loader2 className="h-4 w-4 shrink-0 animate-spin text-amber-700" />
-                  <span>Sedang membaca tanda centang pada foto lembar amalan...</span>
-                </div>
-              )}
-
-              <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-900">
-                <strong>Tips foto agar terbaca rapi:</strong> Letakkan kertas di tempat datar dan terang, lalu pastikan seluruh halaman dan keempat tanda sudut kertas masuk ke bingkai kamera.
-              </div>
-
-              <form onSubmit={handleUploadOmr} className="mt-4 space-y-3.5">
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-stone-700">
-                    Pilih Siswa
-                  </label>
-                  <select
-                    value={selectedStudentId}
-                    onChange={(e) => setSelectedStudentId(e.target.value)}
-                    className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm text-stone-900 outline-none focus:border-emerald-700"
-                  >
-                    {sessionData?.group.students.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.full_name} ({s.nis})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-stone-700">
-                    Foto Lembar Yaumiyah (Kamera HP / Galeri)
-                  </label>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
-                    className="block w-full rounded-xl border border-dashed border-stone-300 bg-stone-50 p-3 text-xs text-stone-600 file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-800 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-emerald-900"
-                  />
-                </div>
-
+            {yaumiyahMode === "hybrid" && (
+              <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-stone-200 bg-white p-1.5 shadow-sm">
                 <button
-                  type="submit"
-                  disabled={
-                    submittingOmr ||
-                    (omrJobId !== null &&
-                      (omrJobStatus === "queued" || omrJobStatus === "processing"))
-                  }
-                  className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-800 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-60"
+                  type="button"
+                  onClick={() => setTab2InputMode("web")}
+                  className={`min-h-[42px] rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                    tab2InputMode === "web"
+                      ? "bg-emerald-800 text-white shadow-sm"
+                      : "text-stone-600 hover:bg-stone-100"
+                  }`}
                 >
-                  {submittingOmr ||
-                  (omrJobId !== null &&
-                    (omrJobStatus === "queued" || omrJobStatus === "processing")) ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Upload className="h-4 w-4" />
-                  )}
-                  {submittingOmr
-                    ? "Mengunggah foto..."
-                    : omrJobId !== null &&
-                        (omrJobStatus === "queued" || omrJobStatus === "processing")
-                      ? "Sedang membaca lembar..."
-                      : "Baca Lembar Amalan"}
+                  Input Web Harian
                 </button>
-              </form>
-            </section>
+                <button
+                  type="button"
+                  onClick={() => setTab2InputMode("paper")}
+                  className={`min-h-[42px] rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                    tab2InputMode === "paper"
+                      ? "bg-emerald-800 text-white shadow-sm"
+                      : "text-stone-600 hover:bg-stone-100"
+                  }`}
+                >
+                  Foto Lembar Kertas
+                </button>
+              </div>
+            )}
 
-            {/* Panel Pemeriksaan Lembar Amalan */}
-            {omrLayout && (
-              <SplitScreenOmrVerifier
-                layout={omrLayout}
-                cells={gridCells}
-                warpedImageUrl={warpedImageUrl}
-                submissionId={activeSubmissionId}
-                jobStatus={omrJobStatus}
-                isVerifying={verifyingOmr}
-                onToggleCell={toggleGridCell}
-                onConfirmSave={handleVerifyOmr}
-              />
+            {showWebPanel && omrLayout ? (
+              <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-4">
+                  <div>
+                    <h2 className="text-base font-bold text-stone-900">
+                      Input &amp; Konfirmasi Mutaba&apos;ah Harian
+                    </h2>
+                    <p className="mt-0.5 text-xs text-stone-500">
+                      Centang amalan harian langsung di web atau tinjau isian siswa/wali lalu konfirmasi.
+                    </p>
+                  </div>
+                  {omrJobStatus && (
+                    <span
+                      className={`rounded-full border px-3 py-1 text-xs font-semibold ${getJobStatusBadgeClass(omrJobStatus)}`}
+                    >
+                      {getJobStatusLabel(omrJobStatus)}
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-stone-700">
+                      Pilih Siswa
+                    </label>
+                    <select
+                      value={selectedStudentId}
+                      onChange={(e) => setSelectedStudentId(e.target.value)}
+                      className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm text-stone-900 outline-none focus:border-emerald-700"
+                    >
+                      {sessionData?.group.students.map((s) => {
+                        const sub = sessionData.submissions.find((x) => x.student_id === s.id);
+                        const statusTag =
+                          sub?.status === "verified"
+                            ? "Sudah dikonfirmasi"
+                            : sub?.status === "needs_review"
+                              ? "Perlu dicek mentor"
+                              : "Belum diisi";
+                        return (
+                          <option key={s.id} value={s.id}>
+                            {s.full_name} — {statusTag}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+
+                  <div className="flex flex-col justify-end">
+                    <div className="grid grid-cols-2 gap-1 rounded-xl bg-stone-100 p-1">
+                      <button
+                        type="button"
+                        onClick={() => setWebDailyView("day")}
+                        className={`rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                          webDailyView === "day"
+                            ? "bg-white text-emerald-800 shadow-sm"
+                            : "text-stone-600 hover:text-stone-900"
+                        }`}
+                      >
+                        Per Hari (Sen–Aha)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setWebDailyView("matrix")}
+                        className={`rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                          webDailyView === "matrix"
+                            ? "bg-white text-emerald-800 shadow-sm"
+                            : "text-stone-600 hover:text-stone-900"
+                        }`}
+                      >
+                        Ringkasan 7 Hari
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {webDailyView === "day" ? (
+                  <div className="mt-4 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="grid flex-1 grid-cols-7 gap-1.5">
+                        {omrLayout.grid.days.map((dayLabel, idx) => {
+                          const dIdx = idx + 1;
+                          const count = gridCells.filter(
+                            (c) => c.day_index === dIdx && c.final_status === "done",
+                          ).length;
+                          const active = selectedDayIdx === dIdx;
+                          return (
+                            <button
+                              key={dayLabel}
+                              type="button"
+                              onClick={() => setSelectedDayIdx(dIdx)}
+                              className={`flex flex-col items-center rounded-xl border px-1 py-2 text-center transition ${
+                                active
+                                  ? "border-emerald-700 bg-emerald-800 text-white shadow-sm"
+                                  : count > 0
+                                    ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                                    : "border-stone-200 bg-stone-50 text-stone-600"
+                              }`}
+                            >
+                              <span className="text-[11px] font-bold">{dayLabel}</span>
+                              <span
+                                className={`text-[10px] font-semibold ${
+                                  active ? "text-emerald-100" : "text-stone-500"
+                                }`}
+                              >
+                                {count}/{omrLayout.grid.items.length}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between">
+                      <p className="text-xs font-semibold text-stone-600">
+                        Hari terpilih: <span className="text-stone-900">{omrLayout.grid.days[selectedDayIdx - 1]}</span>
+                      </p>
+                      <button
+                        type="button"
+                        onClick={markAllSelectedDayDone}
+                        className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        Tandai Semua Hari Ini
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {omrLayout.grid.items.map((item) => {
+                        const cell = gridCells.find(
+                          (c) => c.item_code === item.code && c.day_index === selectedDayIdx,
+                        );
+                        const done = cell?.final_status === "done";
+                        return (
+                          <button
+                            key={item.code}
+                            type="button"
+                            onClick={() => toggleBinaryCell(item.code, selectedDayIdx)}
+                            className={`flex min-h-[50px] items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left transition ${
+                              done
+                                ? "border-emerald-600 bg-emerald-50 text-emerald-950"
+                                : "border-stone-200 bg-stone-50/50 text-stone-700 hover:bg-stone-50"
+                            }`}
+                          >
+                            <span className="text-xs font-semibold sm:text-sm">{item.label}</span>
+                            {done ? (
+                              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-700 px-2.5 py-0.5 text-[11px] font-semibold text-white">
+                                <CheckCircle2 className="h-3 w-3" />
+                                Terlaksana
+                              </span>
+                            ) : (
+                              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-stone-200 px-2.5 py-0.5 text-[11px] font-semibold text-stone-600">
+                                <Circle className="h-3 w-3" />
+                                Belum
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mt-4 overflow-x-auto rounded-xl border border-stone-200">
+                    <table className="w-full min-w-[460px] text-left text-xs">
+                      <thead className="bg-stone-50 text-stone-600">
+                        <tr>
+                          <th className="px-3 py-2.5 font-semibold">Amalan</th>
+                          {omrLayout.grid.days.map((d) => (
+                            <th key={d} className="px-2 py-2.5 text-center font-semibold">
+                              {d}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-stone-100">
+                        {omrLayout.grid.items.map((item) => (
+                          <tr key={item.code}>
+                            <td className="px-3 py-2 font-medium text-stone-800">{item.label}</td>
+                            {omrLayout.grid.days.map((_, idx) => {
+                              const dIdx = idx + 1;
+                              const cell = gridCells.find(
+                                (c) => c.item_code === item.code && c.day_index === dIdx,
+                              );
+                              const done = cell?.final_status === "done";
+                              return (
+                                <td key={dIdx} className="px-1.5 py-1.5 text-center">
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleBinaryCell(item.code, dIdx)}
+                                    aria-label={`${item.label} hari ${omrLayout.grid.days[idx]}`}
+                                    className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+                                      done
+                                        ? "border-emerald-600 bg-emerald-700 text-white"
+                                        : "border-stone-200 bg-stone-50 text-stone-400 hover:bg-stone-100"
+                                    }`}
+                                  >
+                                    {done ? "✓" : "·"}
+                                  </button>
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                <div className="mt-5 flex flex-col gap-2 border-t border-stone-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
+                  <p className="text-xs text-stone-500">
+                    Total terlaksana pekan ini:{" "}
+                    <strong className="text-emerald-800">
+                      {gridCells.filter((c) => c.final_status === "done").length}/{gridCells.length}
+                    </strong>{" "}
+                    kotak
+                  </p>
+                  <button
+                    type="button"
+                    disabled={savingWebMutabaah || !selectedStudentId}
+                    onClick={handleSaveWebMutabaah}
+                    className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-emerald-800 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-900 disabled:opacity-60"
+                  >
+                    {savingWebMutabaah ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Save className="h-4 w-4" />
+                    )}
+                    {savingWebMutabaah ? "Menyimpan..." : "Simpan & Konfirmasi Mutaba'ah"}
+                  </button>
+                </div>
+              </section>
+            ) : (
+              <>
+                <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-base font-bold text-stone-900">Unggah Foto Lembar Amalan</h2>
+                      <p className="mt-0.5 text-xs text-stone-500">
+                        Foto lembar mutaba&apos;ah yaumiyah siswa untuk dibaca otomatis.
+                      </p>
+                    </div>
+                    {omrJobStatus && (
+                      <span
+                        className={`rounded-full border px-3 py-1 text-xs font-semibold ${getJobStatusBadgeClass(omrJobStatus)}`}
+                      >
+                        {getJobStatusLabel(omrJobStatus)}
+                      </span>
+                    )}
+                  </div>
+
+                  {(omrJobStatus === "queued" || omrJobStatus === "processing") && (
+                    <div className="mt-3 flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900">
+                      <Loader2 className="h-4 w-4 shrink-0 animate-spin text-amber-700" />
+                      <span>Sedang membaca tanda centang pada foto lembar amalan...</span>
+                    </div>
+                  )}
+
+                  <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-900">
+                    <strong>Tips foto agar terbaca rapi:</strong> Letakkan kertas di tempat datar dan terang, lalu pastikan seluruh halaman dan keempat tanda sudut kertas masuk ke bingkai kamera.
+                  </div>
+
+                  <form onSubmit={handleUploadOmr} className="mt-4 space-y-3.5">
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-stone-700">
+                        Pilih Siswa
+                      </label>
+                      <select
+                        value={selectedStudentId}
+                        onChange={(e) => setSelectedStudentId(e.target.value)}
+                        className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm text-stone-900 outline-none focus:border-emerald-700"
+                      >
+                        {sessionData?.group.students.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.full_name} ({s.nis})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-stone-700">
+                        Foto Lembar Yaumiyah (Kamera HP / Galeri)
+                      </label>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
+                        className="block w-full rounded-xl border border-dashed border-stone-300 bg-stone-50 p-3 text-xs text-stone-600 file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-800 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-emerald-900"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={
+                        submittingOmr ||
+                        (omrJobId !== null &&
+                          (omrJobStatus === "queued" || omrJobStatus === "processing"))
+                      }
+                      className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-800 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {submittingOmr ||
+                      (omrJobId !== null &&
+                        (omrJobStatus === "queued" || omrJobStatus === "processing")) ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Upload className="h-4 w-4" />
+                      )}
+                      {submittingOmr
+                        ? "Mengunggah foto..."
+                        : omrJobId !== null &&
+                            (omrJobStatus === "queued" || omrJobStatus === "processing")
+                          ? "Sedang membaca lembar..."
+                          : "Baca Lembar Amalan"}
+                    </button>
+                  </form>
+                </section>
+
+                {/* Panel Pemeriksaan Lembar Amalan */}
+                {omrLayout && (
+                  <SplitScreenOmrVerifier
+                    layout={omrLayout}
+                    cells={gridCells}
+                    warpedImageUrl={warpedImageUrl}
+                    submissionId={activeSubmissionId}
+                    jobStatus={omrJobStatus}
+                    isVerifying={verifyingOmr}
+                    onToggleCell={toggleGridCell}
+                    onConfirmSave={handleVerifyOmr}
+                  />
+                )}
+              </>
             )}
           </div>
         )}

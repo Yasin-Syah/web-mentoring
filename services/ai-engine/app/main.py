@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 
-from app.api.v1 import admin, analytics, auth, jobs, master, mentor, templates
+from app.api.v1 import admin, analytics, auth, jobs, master, mentor, mutabaah, templates
 from app.core.config import get_settings
 from app.core.database import SessionLocal
 from app.core.seed_data import init_dev_sqlite_db
@@ -94,6 +94,7 @@ def create_app() -> FastAPI:
     app.include_router(templates.router, prefix="/api/v1")
     app.include_router(admin.router, prefix="/api/v1")
     app.include_router(mentor.router, prefix="/api/v1")
+    app.include_router(mutabaah.router, prefix="/api/v1")
     app.include_router(jobs.router, prefix="/api/v1")
     app.include_router(analytics.router, prefix="/api/v1")
     return app

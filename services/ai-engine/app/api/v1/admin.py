@@ -12,6 +12,7 @@ from app.core.database import get_db
 from app.core.security import hash_password, require_roles, resolve_institution_id
 from app.models.orm import (
     AcademicWeek,
+    Institution,
     MentoringGroup,
     MentoringSession,
     Student,
@@ -29,6 +30,8 @@ from app.schemas.mentoring import (
     GroupCreate,
     GroupOut,
     GroupUpdate,
+    InstitutionSettingsOut,
+    InstitutionSettingsUpdate,
     MaterialCreate,
     MaterialOut,
     MentorCreate,
@@ -42,6 +45,48 @@ from app.schemas.mentoring import (
 )
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
+
+
+@router.get("/settings", response_model=InstitutionSettingsOut)
+def get_institution_settings(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles("admin_sekolah", "master_admin")),
+    inst_id: uuid.UUID = Depends(resolve_institution_id),
+) -> InstitutionSettingsOut:
+    inst = db.scalar(select(Institution).where(Institution.id == inst_id))
+    if inst is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instansi tidak ditemukan")
+    return InstitutionSettingsOut(
+        institution_id=inst.id,
+        code=inst.code,
+        name=inst.name,
+        type=inst.type,
+        city=inst.city,
+        yaumiyah_mode=inst.yaumiyah_mode or "paper",
+    )
+
+
+@router.patch("/settings", response_model=InstitutionSettingsOut)
+def update_institution_settings(
+    payload: InstitutionSettingsUpdate,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles("admin_sekolah", "master_admin")),
+    inst_id: uuid.UUID = Depends(resolve_institution_id),
+) -> InstitutionSettingsOut:
+    inst = db.scalar(select(Institution).where(Institution.id == inst_id))
+    if inst is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instansi tidak ditemukan")
+    inst.yaumiyah_mode = payload.yaumiyah_mode
+    db.commit()
+    db.refresh(inst)
+    return InstitutionSettingsOut(
+        institution_id=inst.id,
+        code=inst.code,
+        name=inst.name,
+        type=inst.type,
+        city=inst.city,
+        yaumiyah_mode=inst.yaumiyah_mode or "paper",
+    )
 
 
 @router.get("/weeks", response_model=list[WeekOut])
@@ -332,7 +377,11 @@ def _build_group_out(db: Session, group: MentoringGroup) -> GroupOut:
     )
 
 
-def _build_student_out(student: Student, group: MentoringGroup | None) -> AdminStudentOut:
+def _build_student_out(
+    student: Student,
+    group: MentoringGroup | None,
+    guardian: User | None = None,
+) -> AdminStudentOut:
     return AdminStudentOut(
         id=student.id,
         nis=student.nis,
@@ -342,7 +391,83 @@ def _build_student_out(student: Student, group: MentoringGroup | None) -> AdminS
         group_name=group.name if group else None,
         grade_level=group.grade_level if group else None,
         is_active=bool(student.is_active),
+        guardian_user_id=guardian.id if guardian else student.guardian_user_id,
+        guardian_email=guardian.email if guardian else None,
+        guardian_full_name=guardian.full_name if guardian else None,
     )
+
+
+def _sync_student_guardian_account(
+    db: Session,
+    student: Student,
+    inst_id: uuid.UUID,
+    raw_email: str | None,
+    raw_password: str | None,
+) -> User | None:
+    email_provided = raw_email is not None and raw_email.strip() != ""
+    pw_provided = raw_password is not None and raw_password.strip() != ""
+
+    if not email_provided and not pw_provided:
+        if student.guardian_user_id is None:
+            return None
+        return db.scalar(select(User).where(User.id == student.guardian_user_id))
+
+    existing_guardian = (
+        db.scalar(select(User).where(User.id == student.guardian_user_id))
+        if student.guardian_user_id is not None
+        else None
+    )
+
+    if existing_guardian is None:
+        if not email_provided:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Email akun siswa/wali wajib diisi saat membuat akun login",
+            )
+        if not pw_provided or len(raw_password.strip()) < 6:  # type: ignore[union-attr]
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Kata sandi akun siswa/wali minimal 6 karakter",
+            )
+        email = _normalize_email(raw_email)  # type: ignore[arg-type]
+        dup = db.scalar(select(User).where(func.lower(User.email) == email))
+        if dup is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Email tersebut sudah digunakan oleh akun lain",
+            )
+        guardian = User(
+            full_name=f"Akun {student.full_name}"[:120],
+            email=email,
+            password_hash=hash_password(raw_password.strip()),  # type: ignore[union-attr]
+            role="wali_siswa",
+            institution_id=inst_id,
+            is_active=True,
+        )
+        db.add(guardian)
+        db.flush()
+        student.guardian_user_id = guardian.id
+        return guardian
+
+    if email_provided:
+        email = _normalize_email(raw_email)  # type: ignore[arg-type]
+        dup = db.scalar(
+            select(User).where(func.lower(User.email) == email, User.id != existing_guardian.id)
+        )
+        if dup is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Email tersebut sudah digunakan oleh akun lain",
+            )
+        existing_guardian.email = email
+    if pw_provided:
+        if len(raw_password.strip()) < 6:  # type: ignore[union-attr]
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Kata sandi akun siswa/wali minimal 6 karakter",
+            )
+        existing_guardian.password_hash = hash_password(raw_password.strip())  # type: ignore[union-attr]
+    return existing_guardian
 
 
 def _build_mentor_out(db: Session, mentor: User) -> MentorOut:
@@ -604,8 +729,9 @@ def list_students(
     inst_id: uuid.UUID = Depends(resolve_institution_id),
 ) -> list[AdminStudentOut]:
     stmt = (
-        select(Student, MentoringGroup)
+        select(Student, MentoringGroup, User)
         .outerjoin(MentoringGroup, Student.group_id == MentoringGroup.id)
+        .outerjoin(User, Student.guardian_user_id == User.id)
         .where(Student.institution_id == inst_id)
     )
     if group_id is not None:
@@ -619,7 +745,7 @@ def list_students(
         Student.full_name.asc(),
     )
     rows = db.execute(stmt).all()
-    return [_build_student_out(student, group) for student, group in rows]
+    return [_build_student_out(student, group, guardian) for student, group, guardian in rows]
 
 
 @router.post("/students", response_model=AdminStudentOut, status_code=status.HTTP_201_CREATED)
@@ -664,9 +790,17 @@ def create_student(
         is_active=payload.is_active,
     )
     db.add(student)
+    db.flush()
+    guardian = _sync_student_guardian_account(
+        db=db,
+        student=student,
+        inst_id=inst_id,
+        raw_email=payload.account_email,
+        raw_password=payload.account_password,
+    )
     db.commit()
     db.refresh(student)
-    return _build_student_out(student, group)
+    return _build_student_out(student, group, guardian)
 
 
 @router.patch("/students/{student_id}", response_model=AdminStudentOut)
@@ -723,6 +857,14 @@ def update_student(
     if payload.is_active is not None:
         student.is_active = payload.is_active
 
+    guardian = _sync_student_guardian_account(
+        db=db,
+        student=student,
+        inst_id=inst_id,
+        raw_email=payload.account_email,
+        raw_password=payload.account_password,
+    )
+
     db.commit()
     db.refresh(student)
     group = (
@@ -730,7 +872,7 @@ def update_student(
         if student.group_id
         else None
     )
-    return _build_student_out(student, group)
+    return _build_student_out(student, group, guardian)
 
 
 _SYNTH_ARCHETYPES: list[dict[str, object]] = [

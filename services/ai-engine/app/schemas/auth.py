@@ -14,6 +14,7 @@ class InstitutionBriefOut(BaseModel):
     name: str
     type: str
     city: Optional[str] = None
+    yaumiyah_mode: str = "paper"
 
     model_config = {"from_attributes": True}
 

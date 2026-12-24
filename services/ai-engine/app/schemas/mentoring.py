@@ -1,8 +1,23 @@
 from datetime import date, datetime
-from typing import Optional
+from typing import Literal, Optional
 import uuid
 
 from pydantic import BaseModel, Field
+
+YaumiyahModeLiteral = Literal["paper", "web_daily", "hybrid"]
+
+
+class InstitutionSettingsOut(BaseModel):
+    institution_id: uuid.UUID
+    code: str
+    name: str
+    type: str
+    city: Optional[str] = None
+    yaumiyah_mode: YaumiyahModeLiteral
+
+
+class InstitutionSettingsUpdate(BaseModel):
+    yaumiyah_mode: YaumiyahModeLiteral
 
 
 class WeekOut(BaseModel):
@@ -122,6 +137,7 @@ class MentorSessionDetailOut(BaseModel):
     week: WeekOut
     group: GroupOut
     material: Optional[MaterialOut] = None
+    yaumiyah_mode: str = "paper"
     session_id: Optional[uuid.UUID] = None
     mentor_present: bool = True
     location_note: Optional[str] = None
@@ -181,6 +197,9 @@ class AdminStudentOut(BaseModel):
     group_name: Optional[str] = None
     grade_level: Optional[str] = None
     is_active: bool = True
+    guardian_user_id: Optional[uuid.UUID] = None
+    guardian_email: Optional[str] = None
+    guardian_full_name: Optional[str] = None
 
 
 class StudentCreate(BaseModel):
@@ -189,6 +208,8 @@ class StudentCreate(BaseModel):
     aliases: list[str] = Field(default_factory=list)
     group_id: Optional[uuid.UUID] = None
     is_active: bool = True
+    account_email: Optional[str] = None
+    account_password: Optional[str] = None
 
 
 class StudentUpdate(BaseModel):
@@ -198,3 +219,57 @@ class StudentUpdate(BaseModel):
     group_id: Optional[uuid.UUID] = None
     clear_group: bool = False
     is_active: Optional[bool] = None
+    account_email: Optional[str] = None
+    account_password: Optional[str] = None
+
+
+class YaumiyahItemOut(BaseModel):
+    code: str
+    label: str
+    category: str
+    sort_order: int
+
+
+class DailyMutabaahItemIn(BaseModel):
+    item_code: str
+    status: Literal["done", "missed"]
+
+
+class StudentDailyMutabaahRequest(BaseModel):
+    student_id: uuid.UUID
+    week_id: uuid.UUID
+    day_index: int = Field(..., ge=1, le=7)
+    items: list[DailyMutabaahItemIn]
+
+
+class MentorDailyMutabaahCellIn(BaseModel):
+    item_code: str
+    day_index: int = Field(..., ge=1, le=7)
+    final_status: Literal["done", "missed"]
+
+
+class MentorDailyMutabaahRequest(BaseModel):
+    student_id: uuid.UUID
+    week_id: uuid.UUID
+    cells: list[MentorDailyMutabaahCellIn]
+    auto_verify: bool = True
+
+
+class MyMutabaahInstitutionOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    type: str
+    yaumiyah_mode: str
+
+
+class MyMutabaahOut(BaseModel):
+    institution: MyMutabaahInstitutionOut
+    students: list[StudentOut] = []
+    selected_student_id: Optional[uuid.UUID] = None
+    weeks: list[WeekOut] = []
+    selected_week: Optional[WeekOut] = None
+    items: list[YaumiyahItemOut] = []
+    days: list[str] = []
+    submission_id: Optional[uuid.UUID] = None
+    submission_status: str = "not_submitted"
+    cells: list[YaumiyahCellItem] = []

@@ -584,6 +584,17 @@ def verify_omr_submission(
         )
         if detail is not None:
             detail.final_status = cell.final_status
+        else:
+            db.add(
+                YaumiyahDetail(
+                    submission_id=submission.id,
+                    item_id=item.id,
+                    day_of_week=cell.day_index,
+                    ai_status=cell.final_status,
+                    ai_confidence=1.0,
+                    final_status=cell.final_status,
+                )
+            )
         verified_cells.append(cell.model_dump())
 
     submission.status = "verified"

@@ -74,6 +74,7 @@ def _build_institution_summary(db: Session, inst: Institution) -> InstitutionSum
         name=inst.name,
         type=inst.type,
         city=inst.city,
+        yaumiyah_mode=inst.yaumiyah_mode or "paper",
         is_active=bool(inst.is_active),
         created_at=inst.created_at,
         admin_count=int(admin_count),
@@ -125,6 +126,7 @@ def _list_institution_summaries(db: Session) -> list[InstitutionSummaryOut]:
             name=inst.name,
             type=inst.type,
             city=inst.city,
+            yaumiyah_mode=inst.yaumiyah_mode or "paper",
             is_active=bool(inst.is_active),
             created_at=inst.created_at,
             admin_count=int(admin_counts.get(inst.id, 0)),
@@ -186,6 +188,7 @@ def create_institution(
         name=payload.name.strip(),
         type=payload.type,
         city=payload.city.strip() if payload.city and payload.city.strip() else None,
+        yaumiyah_mode=payload.yaumiyah_mode,
         is_active=True,
     )
     db.add(inst)
@@ -246,6 +249,8 @@ def update_institution(
         inst.type = payload.type
     if payload.city is not None:
         inst.city = payload.city.strip() or None
+    if payload.yaumiyah_mode is not None:
+        inst.yaumiyah_mode = payload.yaumiyah_mode
     if payload.is_active is not None:
         inst.is_active = payload.is_active
 

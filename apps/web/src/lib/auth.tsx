@@ -17,6 +17,7 @@ interface AuthContextValue {
   token: string | null;
   activeInstitution: InstitutionBrief | null;
   selectInstitution: (inst: InstitutionBrief | null) => void;
+  updateActiveInstitution: (patch: Partial<InstitutionBrief>) => void;
   isLoading: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => void;
@@ -36,6 +37,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const selectInstitution = (inst: InstitutionBrief | null) => {
     setStoredActiveInstitution(inst);
     setActiveInstitution(inst);
+  };
+
+  const updateActiveInstitution = (patch: Partial<InstitutionBrief>) => {
+    setActiveInstitution((prev) => {
+      if (!prev) return prev;
+      const updated = { ...prev, ...patch };
+      setStoredActiveInstitution(updated);
+      return updated;
+    });
+    setUser((prev) => {
+      if (!prev || !prev.institution) return prev;
+      const updatedUser = { ...prev, institution: { ...prev.institution, ...patch } };
+      localStorage.setItem("mentoring_user", JSON.stringify(updatedUser));
+      return updatedUser;
+    });
   };
 
   useEffect(() => {
@@ -110,6 +126,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    if (res.user.role === "wali_siswa") {
+      router.push("/mutabaah");
+      return;
+    }
+
     try {
       const weeks = await fetchWeeks();
       const targetWeekId = weeks[0]?.id ?? DEFAULT_WEEK_ID;
@@ -136,6 +157,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         token,
         activeInstitution,
         selectInstitution,
+        updateActiveInstitution,
         isLoading,
         login,
         logout,

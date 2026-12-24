@@ -11,6 +11,7 @@ from app.core.security import require_roles, resolve_institution_id
 from app.models.orm import (
     AcademicWeek,
     AiJob,
+    Institution,
     MentoringGroup,
     MentoringSession,
     Student,
@@ -104,6 +105,9 @@ def get_mentor_session(
     )
     if week is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pekan akademik tidak ditemukan")
+
+    inst = db.scalar(select(Institution).where(Institution.id == inst_id))
+    yaumiyah_mode = (inst.yaumiyah_mode if inst else None) or "paper"
 
     group = _resolve_mentor_group(db, current_user, inst_id, group_id)
     mentor_user = db.scalar(select(User).where(User.id == group.mentor_id)) if group.mentor_id else None
@@ -304,6 +308,7 @@ def get_mentor_session(
         )
         if material
         else None,
+        yaumiyah_mode=yaumiyah_mode,
         session_id=session.id if session else None,
         mentor_present=session.mentor_present if session else True,
         location_note=session.location_note if session else "",
@@ -333,6 +338,9 @@ def upsert_mentor_attendance(
     )
     if week is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pekan akademik tidak ditemukan")
+
+    inst = db.scalar(select(Institution).where(Institution.id == inst_id))
+    yaumiyah_mode = (inst.yaumiyah_mode if inst else None) or "paper"
 
     group = _resolve_mentor_group(db, current_user, inst_id, group_id)
     session = db.scalar(

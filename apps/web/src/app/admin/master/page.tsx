@@ -95,6 +95,8 @@ export default function AdminMasterDataPage() {
   const [studentNis, setStudentNis] = useState("");
   const [studentAliases, setStudentAliases] = useState("");
   const [studentGroupId, setStudentGroupId] = useState("");
+  const [studentAccountEmail, setStudentAccountEmail] = useState("");
+  const [studentAccountPassword, setStudentAccountPassword] = useState("");
 
   // Form kelompok (tambah / ubah)
   const [showGroupForm, setShowGroupForm] = useState(false);
@@ -202,6 +204,8 @@ export default function AdminMasterDataPage() {
     setStudentNis("");
     setStudentAliases("");
     setStudentGroupId(groups[0]?.id ?? "");
+    setStudentAccountEmail("");
+    setStudentAccountPassword("");
     setShowStudentForm(true);
   };
 
@@ -212,6 +216,8 @@ export default function AdminMasterDataPage() {
     setStudentNis(student.nis);
     setStudentAliases(student.aliases.join(", "));
     setStudentGroupId(student.group_id ?? "");
+    setStudentAccountEmail(student.guardian_email ?? "");
+    setStudentAccountPassword("");
     setShowStudentForm(true);
   };
 
@@ -237,6 +243,8 @@ export default function AdminMasterDataPage() {
           aliases: parsedAliases,
           group_id: studentGroupId || undefined,
           clear_group: !studentGroupId,
+          account_email: studentAccountEmail.trim() || undefined,
+          account_password: studentAccountPassword.trim() || undefined,
         });
         setSuccessMsg(`Data siswa "${studentName.trim()}" berhasil diperbarui.`);
       } else {
@@ -246,6 +254,8 @@ export default function AdminMasterDataPage() {
           aliases: parsedAliases,
           group_id: studentGroupId || null,
           is_active: true,
+          account_email: studentAccountEmail.trim() || undefined,
+          account_password: studentAccountPassword.trim() || undefined,
         });
         setSuccessMsg(`Siswa baru "${studentName.trim()}" berhasil ditambahkan.`);
       }
@@ -687,6 +697,41 @@ export default function AdminMasterDataPage() {
                   </div>
                 </div>
 
+                <div className="rounded-xl border border-stone-200 bg-white/90 p-3.5">
+                  <p className="text-xs font-bold text-stone-800">
+                    Akun Login Siswa / Wali (Mutaba&apos;ah Web) — Opsional
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-stone-500">
+                    Isi jika siswa atau wali akan login sendiri untuk mengisi mutaba&apos;ah harian di web.
+                  </p>
+                  <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-stone-700">
+                        Email Akun Siswa / Wali
+                      </label>
+                      <input
+                        type="email"
+                        value={studentAccountEmail}
+                        onChange={(e) => setStudentAccountEmail(e.target.value)}
+                        placeholder="siswa@sekolah.sch.id"
+                        className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-emerald-700"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-stone-700">
+                        Kata Sandi {editingStudentId ? "(kosongkan jika tidak diubah)" : "(min. 6 karakter)"}
+                      </label>
+                      <input
+                        type="text"
+                        value={studentAccountPassword}
+                        onChange={(e) => setStudentAccountPassword(e.target.value)}
+                        placeholder={editingStudentId ? "Biarkan kosong jika tetap" : "Minimal 6 karakter"}
+                        className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 outline-none focus:border-emerald-700"
+                      />
+                    </div>
+                  </div>
+                </div>
+
                 <div className="flex flex-wrap items-center justify-end gap-2">
                   <button
                     type="button"
@@ -759,7 +804,14 @@ export default function AdminMasterDataPage() {
                 <tbody className="divide-y divide-stone-100">
                   {filteredStudents.map((s) => (
                     <tr key={s.id} className="hover:bg-stone-50/60">
-                      <td className="py-3 pr-3 font-semibold text-stone-900">{s.full_name}</td>
+                      <td className="py-3 pr-3 font-semibold text-stone-900">
+                        <div>{s.full_name}</div>
+                        {s.guardian_email && (
+                          <span className="mt-1 inline-flex rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 ring-1 ring-emerald-200">
+                            Akun Web: {s.guardian_email}
+                          </span>
+                        )}
+                      </td>
                       <td className="py-3 pr-3 font-mono text-[11px] text-stone-600">{s.nis}</td>
                       <td className="py-3 pr-3">
                         {s.aliases.length > 0 ? (
@@ -856,6 +908,11 @@ export default function AdminMasterDataPage() {
                     <div>
                       <p className="text-sm font-bold text-stone-900">{s.full_name}</p>
                       <p className="text-xs text-stone-500">{s.nis}</p>
+                      {s.guardian_email && (
+                        <span className="mt-1 inline-flex rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 ring-1 ring-emerald-200">
+                          Akun Web: {s.guardian_email}
+                        </span>
+                      )}
                     </div>
                     <span
                       className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${

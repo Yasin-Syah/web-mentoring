@@ -26,6 +26,10 @@ export default function HomePage() {
       router.replace("/admin");
       return;
     }
+    if (user.role === "wali_siswa") {
+      router.replace("/mutabaah");
+      return;
+    }
     fetchWeeks()
       .then((weeks) => router.replace(`/mentor/sesi/${weeks[0]?.id ?? DEFAULT_WEEK_ID}`))
       .catch(() => router.replace(`/mentor/sesi/${DEFAULT_WEEK_ID}`));

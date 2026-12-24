@@ -52,6 +52,52 @@ const CELL_CYCLE: Record<CellStatus, CellStatus> = {
   ambiguous: "done",
 };
 
+async function compressImageIfNeeded(file: File): Promise<File> {
+  if (file.size <= 2.5 * 1024 * 1024 || !file.type.startsWith("image/")) {
+    return file;
+  }
+  return new Promise<File>((resolve) => {
+    const img = new Image();
+    const objectUrl = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      const maxDim = 1800;
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        const scale = Math.min(maxDim / width, maxDim / height);
+        width = Math.round(width * scale);
+        height = Math.round(height * scale);
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        resolve(file);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, width, height);
+      canvas.toBlob(
+        (blob) => {
+          if (!blob || blob.size >= file.size) {
+            resolve(file);
+            return;
+          }
+          const safeName = file.name.replace(/\.[^.]+$/, "") + ".jpg";
+          resolve(new File([blob], safeName, { type: "image/jpeg" }));
+        },
+        "image/jpeg",
+        0.86,
+      );
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(file);
+    };
+    img.src = objectUrl;
+  });
+}
+
 export default function MentorSessionPage() {
   const params = useParams<{ weekId: string }>();
   const weekId = params.weekId;
@@ -158,14 +204,21 @@ export default function MentorSessionPage() {
   // Sync displayed OMR grid when student changes or sessionData updates
   useEffect(() => {
     if (!sessionData || !selectedStudentId) return;
+    if (omrJobId && (omrJobStatus === "queued" || omrJobStatus === "processing")) {
+      return;
+    }
     const sub = sessionData.submissions.find((s) => s.student_id === selectedStudentId);
     if (sub) {
       setActiveSubmissionId(sub.id);
       setWarpedImageUrl(sub.warped_image_url ?? null);
       setGridCells(sub.cells);
+      setOmrJobStatus(sub.status);
+      setOmrJobId(null);
     } else if (omrLayout) {
       setActiveSubmissionId(null);
       setWarpedImageUrl(null);
+      setOmrJobStatus(null);
+      setOmrJobId(null);
       const emptyCells: YaumiyahCellItem[] = [];
       for (const item of omrLayout.grid.items) {
         omrLayout.grid.days.forEach((dayLabel, idx) => {
@@ -182,17 +235,38 @@ export default function MentorSessionPage() {
       }
       setGridCells(emptyCells);
     }
-  }, [selectedStudentId, sessionData, omrLayout]);
+  }, [selectedStudentId, sessionData, omrLayout]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Poll OMR job status
+  // Clean up recording timer on unmount
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Poll OMR job status (with retry tolerance & timeout guard)
   useEffect(() => {
     if (!omrJobId) return;
+    let consecutiveErrors = 0;
+    const startedAt = Date.now();
     const interval = setInterval(async () => {
+      if (Date.now() - startedAt > 150000) {
+        clearInterval(interval);
+        setOmrJobId(null);
+        setOmrJobStatus("failed");
+        setErrorMsg("Pembacaan foto terlalu lama. Silakan kirim ulang dengan foto yang lebih terang.");
+        return;
+      }
       try {
         const job = await fetchJobStatus(omrJobId);
+        consecutiveErrors = 0;
         setOmrJobStatus(job.status);
         if (job.status === "needs_review" || job.status === "verified" || job.status === "failed") {
           clearInterval(interval);
+          setOmrJobId(null);
           if (job.status === "needs_review" && job.result) {
             const res = job.result as {
               submission_id?: string;
@@ -211,21 +285,38 @@ export default function MentorSessionPage() {
           }
         }
       } catch {
-        clearInterval(interval);
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= 5) {
+          clearInterval(interval);
+          setOmrJobId(null);
+          setOmrJobStatus("failed");
+          setErrorMsg("Koneksi ke server terputus saat memeriksa hasil foto. Silakan muat ulang halaman.");
+        }
       }
-    }, 1000);
+    }, 1500);
     return () => clearInterval(interval);
   }, [omrJobId]);
 
-  // Poll NLP job status
+  // Poll NLP job status (with retry tolerance & timeout guard)
   useEffect(() => {
     if (!nlpJobId) return;
+    let consecutiveErrors = 0;
+    const startedAt = Date.now();
     const interval = setInterval(async () => {
+      if (Date.now() - startedAt > 150000) {
+        clearInterval(interval);
+        setNlpJobId(null);
+        setNlpJobStatus("failed");
+        setErrorMsg("Pemrosesan laporan terlalu lama. Silakan kirim ulang atau gunakan tab Ketik Catatan.");
+        return;
+      }
       try {
         const job = await fetchJobStatus(nlpJobId);
+        consecutiveErrors = 0;
         setNlpJobStatus(job.status);
         if (job.status === "needs_review" || job.status === "verified" || job.status === "failed") {
           clearInterval(interval);
+          setNlpJobId(null);
           if (job.status === "needs_review" && job.result) {
             const res = job.result as {
               session_id?: string;
@@ -250,11 +341,17 @@ export default function MentorSessionPage() {
           }
         }
       } catch {
-        clearInterval(interval);
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= 5) {
+          clearInterval(interval);
+          setNlpJobId(null);
+          setNlpJobStatus("failed");
+          setErrorMsg("Koneksi terputus saat memproses laporan. Rekaman Anda aman tersimpan di perangkat ini.");
+        }
       }
-    }, 1000);
+    }, 1500);
     return () => clearInterval(interval);
-  }, [nlpJobId]);
+  }, [nlpJobId, weekId]);
 
   const handleSaveAttendance = async () => {
     setSavingAttendance(true);
@@ -285,7 +382,8 @@ export default function MentorSessionPage() {
     setErrorMsg(null);
     setBannerMsg(null);
     try {
-      const accepted = await submitOmrJob(selectedStudentId, weekId, selectedFile);
+      const preparedFile = await compressImageIfNeeded(selectedFile);
+      const accepted = await submitOmrJob(selectedStudentId, weekId, preparedFile);
       setOmrJobId(accepted.job_id);
       setOmrJobStatus(accepted.status);
       setActiveSubmissionId(accepted.reference_id);
@@ -347,7 +445,10 @@ export default function MentorSessionPage() {
       recorder.onstop = () => {
         const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
         setAudioBlob(blob);
-        setAudioPreviewUrl(URL.createObjectURL(blob));
+        setAudioPreviewUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return URL.createObjectURL(blob);
+        });
         stream.getTracks().forEach((t) => t.stop());
         void saveOfflineDraft({
           weekId,
@@ -410,8 +511,13 @@ export default function MentorSessionPage() {
 
   const handleSubmitNlp = async () => {
     if (!sessionData || submittingNlp) return;
-    if (!reportText.trim() && !audioBlob) {
-      setErrorMsg("Rekam suara atau ketik ringkasan laporan mentoring terlebih dahulu.");
+    const isAudioMode = nlpInputMode === "audio";
+    if (isAudioMode && !audioBlob) {
+      setErrorMsg("Rekam suara terlebih dahulu sebelum mengirim, atau pindah ke tab Ketik Catatan.");
+      return;
+    }
+    if (!isAudioMode && !reportText.trim()) {
+      setErrorMsg("Ketik ringkasan laporan mentoring terlebih dahulu sebelum mengirim.");
       return;
     }
     setSubmittingNlp(true);
@@ -427,8 +533,8 @@ export default function MentorSessionPage() {
       const accepted = await submitNlpJob({
         weekId,
         groupId: sessionData.group.id,
-        rawText: reportText,
-        audioBlob,
+        rawText: isAudioMode ? undefined : reportText.trim(),
+        audioBlob: isAudioMode ? audioBlob : null,
       });
       setNlpJobId(accepted.job_id);
       setNlpJobStatus(accepted.status);
@@ -464,6 +570,16 @@ export default function MentorSessionPage() {
         `Mohon pilih nama siswa yang sesuai untuk "${unresolved.mentioned_name || unresolved.student_name}" sebelum menyimpan.`,
       );
       return;
+    }
+    const seenIds = new Set<string>();
+    for (const c of progressCards) {
+      if (c.student_id && seenIds.has(c.student_id)) {
+        setErrorMsg(
+          `Nama "${c.student_name}" terpilih lebih dari satu kali. Mohon pastikan setiap kartu mewakili siswa yang berbeda.`,
+        );
+        return;
+      }
+      if (c.student_id) seenIds.add(c.student_id);
     }
     setVerifyingNlp(true);
     setErrorMsg(null);
@@ -519,12 +635,12 @@ export default function MentorSessionPage() {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            {user?.role === "admin_sekolah" && (
+            {(user?.role === "admin_sekolah" || user?.role === "master_admin") && (
               <Link
                 href="/admin"
                 className="rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs font-semibold text-stone-700 transition hover:bg-stone-100"
               >
-                Kelola Sekolah
+                Kelola Instansi
               </Link>
             )}
             <button

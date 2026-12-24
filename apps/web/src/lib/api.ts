@@ -229,6 +229,14 @@ async function apiRequest<T>(
 
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
+    if (res.status === 413) {
+      detail =
+        "Ukuran berkas terlalu besar untuk server (maks. 4,5 MB). Silakan perkecil ukuran foto/PDF atau gunakan rekaman yang lebih singkat.";
+    } else if (res.status === 503) {
+      detail = "Layanan sedang sibuk sementara. Silakan coba beberapa detik lagi.";
+    } else if (res.status === 504) {
+      detail = "Server membutuhkan waktu terlalu lama untuk merespons. Silakan coba lagi.";
+    }
     try {
       const data = await res.json();
       if (typeof data?.detail === "string") detail = data.detail;

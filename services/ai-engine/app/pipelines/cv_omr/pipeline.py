@@ -128,7 +128,9 @@ def run_omr_pipeline(
     cropped_cells = crop_grid_cells(normalized_bgr, layout=layout, target_size=96)
 
     resolved_model_path = Path(model_path) if model_path else _default_model_path()
+    mode = "cv_opencv_fallback_v1"
     if _TORCH_AVAILABLE and resolved_model_path.exists():
+        mode = "cv_mobilenetv3_v1"
         model, classes, device = _load_omr_model(str(resolved_model_path))
         cell_tensors = _cells_to_tensor([img for _, img in cropped_cells], device=device)
         with torch.no_grad():
@@ -157,6 +159,8 @@ def run_omr_pipeline(
 
     latency_ms = int(round((time.perf_counter() - t_start) * 1000))
     return {
+        "layout_version": str(layout.get("layout_version", "v1")),
+        "mode": mode,
         "warped_image_path": str(warped_path),
         "warped_image_url": warped_image_url,
         "qr_payload": qr_payload,

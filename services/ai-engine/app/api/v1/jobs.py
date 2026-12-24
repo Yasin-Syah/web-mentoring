@@ -91,52 +91,64 @@ def _run_omr_pipeline_task(job_id: uuid.UUID, submission_id: uuid.UUID) -> None:
             db.commit()
             return
 
-        db_items = {
-            item.code: item
-            for item in db.scalars(select(YaumiyahItem).order_by(YaumiyahItem.sort_order.asc())).all()
-        }
+        try:
+            db_items = {
+                item.code: item
+                for item in db.scalars(select(YaumiyahItem).order_by(YaumiyahItem.sort_order.asc())).all()
+            }
 
-        old_details = db.scalars(
-            select(YaumiyahDetail).where(YaumiyahDetail.submission_id == submission.id)
-        ).all()
-        for d in old_details:
-            db.delete(d)
-        db.flush()
+            old_details = db.scalars(
+                select(YaumiyahDetail).where(YaumiyahDetail.submission_id == submission.id)
+            ).all()
+            for d in old_details:
+                db.delete(d)
+            db.flush()
 
-        for cell in pipeline_out["cells"]:
-            db_item = db_items.get(cell["item_code"])
-            if db_item is None:
-                continue
-            db.add(
-                YaumiyahDetail(
-                    submission_id=submission.id,
-                    item_id=db_item.id,
-                    day_of_week=cell["day_index"],
-                    ai_status=cell["ai_status"],
-                    ai_confidence=cell["ai_confidence"],
-                    final_status=cell["final_status"],
+            for cell in pipeline_out["cells"]:
+                db_item = db_items.get(cell["item_code"])
+                if db_item is None:
+                    continue
+                db.add(
+                    YaumiyahDetail(
+                        submission_id=submission.id,
+                        item_id=db_item.id,
+                        day_of_week=cell["day_index"],
+                        ai_status=cell["ai_status"],
+                        ai_confidence=cell["ai_confidence"],
+                        final_status=cell["final_status"],
+                    )
                 )
-            )
 
-        result_payload = {
-            "submission_id": str(submission.id),
-            "student_id": str(submission.student_id),
-            "week_id": str(submission.week_id),
-            "layout_version": pipeline_out["layout_version"],
-            "warped_image_url": pipeline_out["warped_image_url"],
-            "qr_payload": pipeline_out["qr_payload"],
-            "latency_ms": pipeline_out["latency_ms"],
-            "mode": "cv_mobilenetv3_v1",
-            "cells": pipeline_out["cells"],
-        }
-        submission.warped_image_url = pipeline_out["warped_image_url"]
-        submission.raw_ai_payload = result_payload
-        submission.status = "needs_review"
+            result_payload = {
+                "submission_id": str(submission.id),
+                "student_id": str(submission.student_id),
+                "week_id": str(submission.week_id),
+                "layout_version": pipeline_out.get("layout_version", "v1"),
+                "warped_image_url": pipeline_out["warped_image_url"],
+                "qr_payload": pipeline_out["qr_payload"],
+                "latency_ms": pipeline_out["latency_ms"],
+                "mode": pipeline_out.get("mode", "cv_mobilenetv3_v1"),
+                "cells": pipeline_out["cells"],
+            }
+            submission.warped_image_url = pipeline_out["warped_image_url"]
+            submission.raw_ai_payload = result_payload
+            submission.status = "needs_review"
 
-        job.status = "needs_review"
-        job.result = result_payload
-        job.finished_at = datetime.now(timezone.utc)
-        db.commit()
+            job.status = "needs_review"
+            job.result = result_payload
+            job.finished_at = datetime.now(timezone.utc)
+            db.commit()
+        except Exception as exc:
+            db.rollback()
+            job = db.scalar(select(AiJob).where(AiJob.id == job_id))
+            submission = db.scalar(select(YaumiyahSubmission).where(YaumiyahSubmission.id == submission_id))
+            if job is not None:
+                job.status = "failed"
+                job.error_message = _sanitize_error_message(exc)
+                job.finished_at = datetime.now(timezone.utc)
+            if submission is not None:
+                submission.status = "failed"
+            db.commit()
 
 
 def _run_nlp_pipeline_task(job_id: uuid.UUID, session_id: uuid.UUID) -> None:
@@ -181,53 +193,65 @@ def _run_nlp_pipeline_task(job_id: uuid.UUID, session_id: uuid.UUID) -> None:
             db.commit()
             return
 
-        session.transcript_text = nlp_result["transcript_text"]
-        session.report_status = "needs_review"
+        try:
+            session.transcript_text = nlp_result["transcript_text"]
+            session.report_status = "needs_review"
 
-        ambiguous_candidate_ids: set[str] = set()
-        for card in nlp_result["students"]:
-            if card.get("ambiguous_entity"):
-                ambiguous_candidate_ids.update(card.get("candidate_student_ids") or [])
+            ambiguous_candidate_ids: set[str] = set()
+            for card in nlp_result["students"]:
+                if card.get("ambiguous_entity"):
+                    ambiguous_candidate_ids.update(card.get("candidate_student_ids") or [])
 
-        for card in nlp_result["students"]:
-            sid_str = card.get("student_id")
-            if not sid_str:
-                continue
-            sid = uuid.UUID(str(sid_str))
-            existing = db.scalar(
-                select(StudentWeeklyProgress).where(
-                    StudentWeeklyProgress.student_id == sid,
-                    StudentWeeklyProgress.week_id == session.week_id,
+            for card in nlp_result["students"]:
+                sid_str = card.get("student_id")
+                if not sid_str:
+                    continue
+                sid = uuid.UUID(str(sid_str))
+                existing = db.scalar(
+                    select(StudentWeeklyProgress).where(
+                        StudentWeeklyProgress.student_id == sid,
+                        StudentWeeklyProgress.week_id == session.week_id,
+                    )
                 )
-            )
-            if existing is None:
-                existing = StudentWeeklyProgress(
-                    session_id=session.id,
-                    student_id=sid,
-                    week_id=session.week_id,
-                    attendance=card["attendance"],
-                    comprehension_score=card["comprehension_score"],
-                    attitude_notes=card["attitude_notes"],
-                    sentiment=card["sentiment"],
-                    ambiguous_entity=bool(card.get("ambiguous_entity")),
-                    status="needs_review",
-                )
-                db.add(existing)
-            else:
-                existing.session_id = session.id
-                existing.attendance = card["attendance"]
-                existing.comprehension_score = card["comprehension_score"]
-                existing.attitude_notes = card["attitude_notes"]
-                existing.sentiment = card["sentiment"]
-                existing.ambiguous_entity = bool(card.get("ambiguous_entity"))
-                existing.status = "needs_review"
+                if existing is None:
+                    existing = StudentWeeklyProgress(
+                        session_id=session.id,
+                        student_id=sid,
+                        week_id=session.week_id,
+                        attendance=card["attendance"],
+                        comprehension_score=card["comprehension_score"],
+                        attitude_notes=card["attitude_notes"],
+                        sentiment=card["sentiment"],
+                        ambiguous_entity=bool(card.get("ambiguous_entity")),
+                        status="needs_review",
+                    )
+                    db.add(existing)
+                else:
+                    existing.session_id = session.id
+                    existing.attendance = card["attendance"]
+                    existing.comprehension_score = card["comprehension_score"]
+                    existing.attitude_notes = card["attitude_notes"]
+                    existing.sentiment = card["sentiment"]
+                    existing.ambiguous_entity = bool(card.get("ambiguous_entity"))
+                    existing.status = "needs_review"
 
-        # Add audio_file_url into result for SplitScreenNlpVerifier convenience
-        nlp_result["audio_file_url"] = session.audio_file_url
-        job.status = "needs_review"
-        job.result = nlp_result
-        job.finished_at = datetime.now(timezone.utc)
-        db.commit()
+            # Add audio_file_url into result for SplitScreenNlpVerifier convenience
+            nlp_result["audio_file_url"] = session.audio_file_url
+            job.status = "needs_review"
+            job.result = nlp_result
+            job.finished_at = datetime.now(timezone.utc)
+            db.commit()
+        except Exception as exc:
+            db.rollback()
+            job = db.scalar(select(AiJob).where(AiJob.id == job_id))
+            session = db.scalar(select(MentoringSession).where(MentoringSession.id == session_id))
+            if job is not None:
+                job.status = "failed"
+                job.error_message = _sanitize_error_message(exc)
+                job.finished_at = datetime.now(timezone.utc)
+            if session is not None:
+                session.report_status = "failed"
+            db.commit()
 
 
 @router.get("/omr/layout")
@@ -441,10 +465,29 @@ def get_job_status(
     job_id: uuid.UUID,
     db: Session = Depends(get_db),
     _: User = Depends(require_roles("mentor", "admin_sekolah", "master_admin")),
+    inst_id: Optional[uuid.UUID] = Depends(resolve_optional_institution_id),
 ) -> JobStatusOut:
     job = db.scalar(select(AiJob).where(AiJob.id == job_id))
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job AI tidak ditemukan")
+    if inst_id is not None:
+        owner_inst: Optional[uuid.UUID] = None
+        if job.job_type == "cv_omr":
+            owner_inst = db.scalar(
+                select(Student.institution_id)
+                .join(YaumiyahSubmission, YaumiyahSubmission.student_id == Student.id)
+                .where(YaumiyahSubmission.id == job.reference_id)
+            )
+        elif job.job_type == "nlp_report":
+            owner_inst = db.scalar(
+                select(MentoringGroup.institution_id)
+                .join(MentoringSession, MentoringSession.group_id == MentoringGroup.id)
+                .where(MentoringSession.id == job.reference_id)
+            )
+        elif job.job_type == "dl_predict":
+            owner_inst = db.scalar(select(User.institution_id).where(User.id == job.reference_id))
+        if owner_inst is not None and owner_inst != inst_id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Bukan data instansi Anda")
     return JobStatusOut.model_validate(job)
 
 
@@ -589,6 +632,34 @@ def verify_nlp_session(
     )
     raw_job_result = latest_job.result if (latest_job and isinstance(latest_job.result, dict)) else {}
     latency_ms = raw_job_result.get("latency_ms")
+
+    seen_student_ids: set[uuid.UUID] = set()
+    for item in payload.students:
+        if item.student_id in seen_student_ids:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Terdapat data siswa ganda pada formulir konfirmasi.",
+            )
+        seen_student_ids.add(item.student_id)
+
+    if seen_student_ids:
+        sess_inst_id = db.scalar(
+            select(MentoringGroup.institution_id).where(MentoringGroup.id == session.group_id)
+        )
+        matched_students = db.scalars(
+            select(Student).where(Student.id.in_(list(seen_student_ids)))
+        ).all()
+        if len(matched_students) != len(seen_student_ids):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Ada peserta yang tidak ditemukan pada sistem.",
+            )
+        for st in matched_students:
+            if sess_inst_id is not None and st.institution_id != sess_inst_id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Bukan data instansi Anda",
+                )
 
     raw_snapshot: list[dict] = []
     verified_snapshot: list[dict] = []

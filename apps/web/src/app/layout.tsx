@@ -3,9 +3,9 @@ import { AuthProvider } from "@/lib/auth";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Mentoring Islami — Sekolah Alam Purwakarta",
+  title: "Portal Mentoring Islami — Sekolah & Kampus",
   description:
-    "Sistem Pendampingan & Pemantauan Mentoring Islami Sekolah Alam Purwakarta untuk catatan amalan siswa, laporan pembinaan, dan perkembangan pekanan.",
+    "Sistem Pendampingan & Pemantauan Mentoring Islami Multi-Instansi untuk catatan amalan peserta, laporan pembinaan, dan perkembangan pekanan.",
 };
 
 export default function RootLayout({

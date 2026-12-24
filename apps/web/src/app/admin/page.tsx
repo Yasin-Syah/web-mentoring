@@ -70,7 +70,7 @@ export default function AdminDashboardPage() {
       return;
     }
     if (user.role !== "admin_sekolah" && user.role !== "master_admin") {
-      router.replace("/mentor/sesi/44444444-4444-4444-8444-444444444401");
+      router.replace("/");
       return;
     }
 

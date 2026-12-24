@@ -95,7 +95,7 @@ export default function MasterDashboardPage() {
       return;
     }
     if (user.role !== "master_admin") {
-      router.replace("/mentor/sesi/44444444-4444-4444-8444-444444444401");
+      router.replace("/");
       return;
     }
 
